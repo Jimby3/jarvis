@@ -14,7 +14,7 @@ import { WebSocketServer } from 'ws'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { homedir, tmpdir } from 'node:os'
-import { readFileSync, realpathSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
@@ -737,6 +737,32 @@ http
   .listen(MCP_PORT, '127.0.0.1')
 console.log(`[jarvis] HUD tools for Hermes on 127.0.0.1:${MCP_PORT}/display and /ui`)
 
+// Output folder of the Hermes cron job `morning-brief`.
+const BRIEF_DIR = join(homedir(), '.hermes/cron/output', process.env.JARVIS_BRIEF_JOB ?? '276f80468d52')
+
+/** Today's brief as a blade, or null. Yesterday's news is not a brief. */
+function briefBlade() {
+  try {
+    const name = readdirSync(BRIEF_DIR).sort().at(-1)
+    // 'sv' formats the local date as YYYY-MM-DD, the prefix of the file name.
+    if (!name?.startsWith(new Date().toLocaleDateString('sv'))) return null
+    const text = readFileSync(join(BRIEF_DIR, name), 'utf8').split('## Response').pop().trim()
+    // Model text goes in as text, never as markup.
+    const safe = text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])
+    return {
+      id: 'brief',
+      title: 'Morning brief',
+      kind: 'markup',
+      // Line breaks, not <pre>: the blade strips inline styles and <pre> does not wrap.
+      html: `<p>${safe.replace(/\n/g, '<br>')}</p>`,
+      size: 'compact',
+      hold: 'turn',
+    }
+  } catch {
+    return null
+  }
+}
+
 wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
 
@@ -744,6 +770,8 @@ wss.on('connection', (socket) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg))
   }
   send({ type: 'ready', servers: ['hermes'] })
+  const brief = briefBlade()
+  if (brief) send({ type: 'blade', blade: brief })
 
   /** The turn in flight. A new question or an interrupt aborts it. */
   let turn = null
