@@ -20,10 +20,10 @@ state() {
 run() {
   local d="$ROOT/$1"
   rm -f "$d/done" "$d/question.md"
-  # shortcut: acceptEdits lets the task edit files but not run most commands, widen it per project when a task needs more.
+  # Jimmy chose auto mode on 2026-10-13: the task runs commands, and the classifier refuses the dangerous ones.
   systemd-run --user --quiet --collect --unit "jarvis-task-$1-$(date +%s)" \
     --working-directory "$(cat "$d/dir")" \
-    bash -c '"$0" -p "$1" --permission-mode acceptEdits --add-dir "$2" --output-format json ${3:+--resume "$3"} > "$2/result.json" 2> "$2/error.log"; touch "$2/done"' \
+    bash -c '"$0" -p "$1" --permission-mode auto --add-dir "$2" --output-format json ${3:+--resume "$3"} > "$2/result.json" 2> "$2/error.log"; touch "$2/done"' \
     "$CLAUDE" "$2" "$d" "${3:-}"
 }
 
@@ -38,7 +38,7 @@ case "${1:-}" in
     echo "$3" > "$ROOT/$id/task"
     run "$id" "$3
 
-Jimmy is not here. If you need a decision from him, do not guess: write the question to $ROOT/$id/question.md and stop. End with a short report of what you changed and what you verified."
+Jimmy is not here. If you need a decision from him, do not guess: write the question to $ROOT/$id/question.md and stop. Do the same when a command is refused, and before a step that deletes data or cannot be undone. End with a short report of what you changed and what you verified."
     echo "$id"
     ;;
   list)

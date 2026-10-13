@@ -1,6 +1,22 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { probeUrl } from './page.mjs'
+
+/** Run scripts/delegate and hand its output back as a tool result. */
+const DELEGATE = fileURLToPath(new URL('../scripts/delegate', import.meta.url))
+const delegate = (...args) =>
+  new Promise((resolve) =>
+    execFile(DELEGATE, args, (err, out, errText) =>
+      resolve(
+        err
+          ? refuse((errText || err.message).trim())
+          : { content: [{ type: 'text', text: out.trim() || 'No tasks.' }] },
+      ),
+    ),
+  )
+const taskId = z.string().regex(/^[\d-]+$/).describe('The task id.')
 
 /**
  * The `display` tool — JARVIS's screen.
@@ -53,6 +69,8 @@ PICTURES AND VIDEO — these work. Use them.
   - Images off this machine work the same way: a render you generated, a
     screenshot you took, any file on disk. Give it as file:///absolute/path or
     a bare absolute path.
+  - An inline <svg> is stripped. Save it as a .svg file and show the file:
+    <img class="hud-img" src="file:///absolute/path.svg">.
   - If a search came back with pictures, SHOW the pictures. A row of thumbnails
     down the side of the headlines beats headlines alone, every time — and a
     grid of results is the whole answer to an image search, not a decoration
@@ -232,8 +250,10 @@ Choosing what to open:
             right when the layout carries meaning — a dashboard, a profile, a
             table, a chart. Both are fetched by the bridge and served locally,
             so sites that block embedding still open.
-  image   — one picture, full width of the blade.
-  gallery — several pictures at once. This is the answer to an image search.
+  image   — one picture, full width of the blade. A web URL, or the absolute
+            path of a file on this machine (/home/you/shot.png).
+  gallery — several pictures at once, web URLs or absolute file paths. This
+            is the answer to an image search.
   video   — a direct .mp4/.webm file.
   embed   — a YouTube or Vimeo watch URL. It is turned into a player.
   markup  — your own composed HTML, in the same .hud-* system the display tool
@@ -315,7 +335,7 @@ argument. You know those things. Overrule it whenever you have reason to.`
 
 /**
  * @param {(panel: object) => void} emit - pushes the panel to the browser
- * @param {(blade: object) => void} emitBlade - pushes a blade to the browser
+ * @param {(blade: object) => Promise<string>} emitBlade - pushes a blade to the browser, resolves with what the page drew
  */
 export function displayServer(emit, emitBlade) {
   return createSdkMcpServer({
@@ -366,7 +386,7 @@ export function displayServer(emit, emitBlade) {
          * The tool keeps its name and its design system because the model is
          * fluent in both; only where the result lands has changed.
          */
-        emitBlade({
+        const shown = await emitBlade({
           id: `p${Date.now().toString(36)}-${(seq++).toString(36)}`,
           title: String(args.title ?? '').trim() || 'DISPLAY',
           kind: 'markup',
@@ -374,7 +394,8 @@ export function displayServer(emit, emitBlade) {
           size: args.slot === 'wide' ? 'wide' : 'compact',
           hold: args.hold ?? 'turn',
         })
-        return { content: [{ type: 'text', text: 'On screen.' }] }
+        const svg = /<svg\b/i.test(args.html) ? ' The inline <svg> was stripped.' : ''
+        return { content: [{ type: 'text', text: shown + svg }] }
       }),
 
       tool('blade', BLADE_DESCRIPTION, bladeSchema, async (args) => {
@@ -409,9 +430,33 @@ export function displayServer(emit, emitBlade) {
           size: args.size ?? (kind === 'article' ? 'tall' : 'wide'),
           hold: args.hold ?? 'turn',
         }
-        emitBlade(blade)
-        return { content: [{ type: 'text', text: `Open on the blades as "${blade.title}".` }] }
+        return { content: [{ type: 'text', text: await emitBlade(blade) }] }
       }),
+
+      tool(
+        'delegate_start',
+        'Start a Claude Code task in a project folder. Use it only after sir said yes to the brief. Returns the task id. Do not wait for the task.',
+        {
+          dir: z.string().describe('Absolute path of the project folder.'),
+          task: z.string().describe('The full brief. It must stand alone.'),
+        },
+        (args) => delegate('start', args.dir, args.task),
+      ),
+      tool('delegate_list', 'List the Claude Code tasks: id, state (running, done, question), task.', {}, () =>
+        delegate('list'),
+      ),
+      tool(
+        'delegate_show',
+        'Read one Claude Code task: its brief, its question for sir, its result.',
+        { id: taskId },
+        (args) => delegate('show', args.id),
+      ),
+      tool(
+        'delegate_answer',
+        "Resume a Claude Code task that asked a question, with sir's answer.",
+        { id: taskId, answer: z.string().describe("Sir's answer, in full.") },
+        (args) => delegate('answer', args.id, args.answer),
+      ),
 
       tool(
         'probe_url',

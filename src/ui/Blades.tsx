@@ -5,6 +5,7 @@ import { BRIDGE_HTTP_URL } from '../config'
 import { sanitisePanelHtml } from './sanitise'
 import { frameSpan, peaceScroll, pinchCount } from '../lib/hands'
 import * as camera from '../lib/camera'
+import { reportShown } from '../lib/bridge'
 
 /**
  * The blades.
@@ -374,6 +375,28 @@ function Card({
     const from = { ...pos }
     grab(e, (dx, dy) => setPos({ x: from.x + dx, y: from.y + dy }))
   }
+
+  /** Report what this blade drew: how many images, and which ones failed. */
+  useEffect(() => {
+    const imgs = [...(body.current?.querySelectorAll('img') ?? [])]
+    const failed: string[] = []
+    let left = imgs.length
+    if (!left) return reportShown(blade.id, 0, failed)
+    const settle = (img: HTMLImageElement) => {
+      if (!img.naturalWidth) {
+        const q = new URL(img.src, location.href).searchParams
+        failed.push(q.get('path') ?? q.get('url') ?? img.src)
+      }
+      if (--left === 0) reportShown(blade.id, imgs.length, failed)
+    }
+    for (const img of imgs) {
+      if (img.complete) settle(img)
+      else {
+        img.addEventListener('load', () => settle(img), { once: true })
+        img.addEventListener('error', () => settle(img), { once: true })
+      }
+    }
+  }, [blade.id])
 
   /**
    * Two fingers up, moved up or down, scrolls the front blade.

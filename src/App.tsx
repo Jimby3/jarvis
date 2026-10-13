@@ -556,7 +556,13 @@ export default function App() {
     voice.current = await startVoice({
       mode,
       onWake,
-      onSpeechStart,
+      onSpeechStart: () => {
+        // The tool sound and the working music reach a phone's own microphone
+        // and read as a barge-in. Loudness alone stops him only mid-sentence.
+        const s = store.getState()
+        if (s.phase !== 'speaking' || s.activeTool) return
+        onSpeechStart()
+      },
       onPartial,
       onUtterance,
       onError: onVoiceError,

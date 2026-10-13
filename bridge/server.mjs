@@ -14,7 +14,7 @@ import { WebSocketServer } from 'ws'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { homedir, tmpdir } from 'node:os'
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
@@ -131,6 +131,11 @@ The blades — the ONLY surface:
 - An article opens in reading mode by default, which works even on sites that
   refuse to be embedded. Choose the live page when the layout carries the
   meaning — a dashboard, a chart, a profile, a table.
+- A picture file on this server opens by its absolute path, with no probe:
+  \`blade\` kind \`image\` with the path as \`url\`, or kind \`gallery\` with the
+  paths in \`images\`. PNG, JPG, WEBP, GIF and SVG files work. \`probe_url\` is
+  for web addresses only. Its "blocked host" for a local address says nothing
+  about the blade.
 - Never read a blade aloud. Say what it means and let them look.
 
 The interface itself:
@@ -169,9 +174,10 @@ const IMAGE_TYPES = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
-  // .svg is deliberately absent. An SVG is a scriptable document, and this
-  // endpoint serves it from the bridge's own origin — the one origin allowed
-  // to open the agent socket. A picture is not worth that.
+  // An SVG is a scriptable document, and this endpoint serves it from the
+  // bridge's own origin — the one origin allowed to open the agent socket. So
+  // /file sends every file sandboxed: an SVG draws but cannot run.
+  '.svg': 'image/svg+xml',
 }
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -420,6 +426,7 @@ const handleRequest = async (req, res) => {
         ...cors,
         'content-type': IMAGE_TYPES[ext],
         'x-content-type-options': 'nosniff',
+        'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
       })
       return res.end(body)
     } catch {
@@ -703,12 +710,22 @@ const broadcast = (msg) => {
   }
 }
 
+/** Blade id → the tool call that waits to hear what the page drew. */
+const drawn = new Map()
+const showBlade = (blade) =>
+  new Promise((resolve) => {
+    if (![...wss.clients].some((c) => c.readyState === c.OPEN)) {
+      return resolve('Not shown: no HUD page is open.')
+    }
+    broadcast({ type: 'blade', blade })
+    drawn.set(blade.id, resolve)
+    setTimeout(() => {
+      if (drawn.delete(blade.id)) resolve('Sent. The page did not confirm it within 6 seconds.')
+    }, 6000)
+  })
+
 const HUD_SERVERS = {
-  '/display': () =>
-    displayServer(
-      (panel) => broadcast({ type: 'panel', panel }),
-      (blade) => broadcast({ type: 'blade', blade }),
-    ),
+  '/display': () => displayServer((panel) => broadcast({ type: 'panel', panel }), showBlade),
   '/ui': () => uiServer((op, args) => broadcast({ type: 'ui', op, args })),
 }
 
@@ -763,6 +780,70 @@ function briefBlade() {
   }
 }
 
+const TASK_DIR = join(homedir(), '.hermes/jarvis/tasks')
+// Stopped tasks that were shown already, as id:stop time.
+const told = new Set()
+
+/** Tasks from scripts/delegate that stopped: [{ id, key, task, question, result }]. */
+function stoppedTasks() {
+  let ids = []
+  try {
+    ids = readdirSync(TASK_DIR)
+  } catch {
+    return []
+  }
+  return ids.flatMap((id) => {
+    const read = (file) => {
+      try {
+        return readFileSync(join(TASK_DIR, id, file), 'utf8').trim()
+      } catch {
+        return ''
+      }
+    }
+    let at
+    try {
+      at = statSync(join(TASK_DIR, id, 'done')).mtimeMs
+    } catch {
+      return [] // still runs
+    }
+    let result = ''
+    try {
+      result = String(JSON.parse(read('result.json')).result ?? '')
+    } catch {}
+    return [{ id, key: `${id}:${at}`, task: read('task'), question: read('question.md'), result }]
+  })
+}
+
+/** A blade for each new stopped task. `all` also repeats the open questions. */
+function taskBlades(all) {
+  // Model text goes in as text, never as markup.
+  const text = (s) =>
+    s.slice(0, 600).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]).replace(/\n/g, '<br>')
+  return stoppedTasks()
+    .filter((t) => !told.has(t.key) || (all && t.question))
+    .map((t) => {
+      told.add(t.key)
+      return {
+        id: `task-${t.id}`,
+        title: t.question ? `Question from task ${t.id}` : `Task ${t.id} done`,
+        kind: 'markup',
+        html: `<p>${text(t.task)}</p><p>${text(t.question || t.result)}</p>`,
+        size: 'compact',
+        hold: 'turn',
+      }
+    })
+}
+
+// A task that stops while the page is open shows within five seconds.
+setInterval(() => {
+  if (!wss.clients.size) return
+  for (const blade of taskBlades(false)) {
+    for (const client of wss.clients) {
+      if (client.readyState === client.OPEN) client.send(JSON.stringify({ type: 'blade', blade }))
+    }
+  }
+}, 5000)
+
 wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
 
@@ -772,6 +853,7 @@ wss.on('connection', (socket) => {
   send({ type: 'ready', servers: ['hermes'] })
   const brief = briefBlade()
   if (brief) send({ type: 'blade', blade: brief })
+  for (const blade of taskBlades(true)) send({ type: 'blade', blade })
 
   /** The turn in flight. A new question or an interrupt aborts it. */
   let turn = null
@@ -785,6 +867,11 @@ wss.on('connection', (socket) => {
     // The page ignores frames that carry another question's id.
     const sendTurn = (msg) => send({ ...msg, ask: id })
     const said = []
+    const waiting = stoppedTasks().filter((t) => t.question).map((t) => t.id)
+    // Jarvis cannot see the blades, so each turn tells him which tasks wait.
+    const taskNote = waiting.length
+      ? `\n\nDelegated tasks that wait for sir's answer: ${waiting.join(', ')}. Tell him, and read each with the delegate_show tool.`
+      : ''
     try {
       // Chat completions, not /v1/responses: only this route asks before a flagged command.
       const res = await fetch(`${HERMES_URL}/v1/chat/completions`, {
@@ -800,7 +887,7 @@ wss.on('connection', (socket) => {
           provider: PROVIDER,
           stream: true,
           messages: [
-            { role: 'system', content: HUD_NOTE },
+            { role: 'system', content: HUD_NOTE + taskNote },
             { role: 'user', content: text },
           ],
         }),
@@ -867,6 +954,16 @@ wss.on('connection', (socket) => {
       void runTurn(msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
     if (msg.type === 'interrupt') turn?.abort()
+    if (msg.type === 'shown' && drawn.has(msg.id)) {
+      const failed = Array.isArray(msg.failed) ? msg.failed.map(String) : []
+      const images = Number(msg.images) || 0
+      drawn.get(msg.id)(
+        failed.length
+          ? `Shown, but ${failed.length} of ${images} images did not load: ${failed.join(', ')}`
+          : `Shown${images ? `, ${images} of ${images} images loaded` : ''}.`,
+      )
+      drawn.delete(msg.id)
+    }
     if (msg.type === 'approve' && pending) {
       // Anything but an explicit approval is a denial.
       const choice = msg.choice === 'once' ? 'once' : 'deny'

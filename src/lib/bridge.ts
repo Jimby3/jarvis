@@ -107,6 +107,13 @@ export function approve(yes: boolean): void {
   }
 }
 
+/** Tell the bridge what a blade drew, so the tool call can report a broken image. */
+export function reportShown(id: string, images: number, failed: string[]): void {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'shown', id, images, failed }))
+  }
+}
+
 let onUi: ((op: string, args: any) => void) | null = null
 export function watchUi(fn: (op: string, args: any) => void) {
   onUi = fn
