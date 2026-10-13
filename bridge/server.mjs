@@ -611,7 +611,10 @@ const handleRequest = async (req, res) => {
       }
       const data = await upstream.json()
       res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-      return res.end(JSON.stringify({ text: (data.text ?? '').trim() }))
+      // Whisper writes these for noise with no speech in it.
+      const text = (data.text ?? '').trim()
+      const noise = /^(you|thanks for watching)[.!]?$/i.test(text)
+      return res.end(JSON.stringify({ text: noise ? '' : text }))
     } catch (err) {
       res.writeHead(502, cors)
       return res.end(String(err?.message ?? err))

@@ -48,7 +48,7 @@ export function Ignition({ onStart }: { onStart: () => void }) {
       <span className="ignition-ring" />
       <span className="ignition-label">
         <span className="ignition-word">INITIALISE</span>
-        <span className="ignition-sub">click, or clap, to power up</span>
+        <span className="ignition-sub">tap to power up</span>
       </span>
     </button>
   )

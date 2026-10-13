@@ -289,6 +289,25 @@ export default function App() {
     store.getState().setPhase('listening')
   }
 
+  /** Start a turn without the wake word: Space on a keyboard, the button on a phone. */
+  const talk = () => {
+    const phase = store.getState().phase
+    if (phase === 'offline') {
+      void powerOn()
+    } else if (phase === 'boot') {
+      /* ignore — the boot sequence owns the phase until it finishes */
+    } else if (
+      phase === 'thinking' ||
+      phase === 'tooling' ||
+      phase === 'speaking'
+    ) {
+      onSpeechStart()
+      listen(AWAIT_SPEECH_MS)
+    } else {
+      onWake('')
+    }
+  }
+
   const onUtterance = (text: string) => {
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot' || phase === 'dormant') return
@@ -456,9 +475,7 @@ export default function App() {
       if (state === 'lost') {
         store.getState().setError('Bridge connection lost — reconnecting.')
       } else if (state === 'reconnected') {
-        store
-          .getState()
-          .setError('Bridge reconnected. The previous conversation was not kept.')
+        store.getState().setError(null)
       }
     })
     const warming = warm().catch((err: Error) => s.setError(err.message))
@@ -577,6 +594,7 @@ export default function App() {
     pump()
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
 
@@ -659,26 +677,10 @@ export default function App() {
         return
       }
 
-      // Space starts a turn without the wake word. Worth using while filming so
-      // a missed wake word doesn't cost a take.
+      // Space starts a turn without the wake word.
       if (e.code !== 'Space' || e.repeat) return
       e.preventDefault()
-
-      const phase = store.getState().phase
-      if (phase === 'offline') {
-        void powerOn()
-      } else if (phase === 'boot') {
-        /* ignore — the boot sequence owns the phase until it finishes */
-      } else if (
-        phase === 'thinking' ||
-        phase === 'tooling' ||
-        phase === 'speaking'
-      ) {
-        onSpeechStart()
-        listen(AWAIT_SPEECH_MS)
-      } else {
-        onWake('')
-      }
+      talk()
     }
     window.addEventListener('keydown', onKey)
 
@@ -702,6 +704,25 @@ export default function App() {
       <Boot />
       <Diagnostics />
       <Ignition onStart={() => void powerOn()} />
+      {phase !== 'offline' && phase !== 'boot' && (
+        <form
+          className="ask"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const field = e.currentTarget.elements.namedItem('q') as HTMLInputElement
+            const said = field.value.trim()
+            if (!said) return
+            field.value = ''
+            onSpeechStart() // stops an answer in flight
+            void respond(said)
+          }}
+        >
+          <input name="q" placeholder="Type to Jarvis" autoComplete="off" aria-label="Message to Jarvis" />
+          <button type="button" className="ask-talk" onClick={talk}>
+            {phase === 'listening' || phase === 'waking' ? 'Listening' : 'Talk'}
+          </button>
+        </form>
+      )}
     </>
   )
 }

@@ -1896,3 +1896,51 @@ kbd {
   transform: scaleX(-1);
   background: #000;
 }
+
+/* ---------------------------------------------------------------------------
+   Message bar: typed input and the talk button. On a phone it is the main
+   control, so it sits in thumb reach above the home indicator.
+   --------------------------------------------------------------------------- */
+
+.ask {
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: min(92vw, 520px);
+  display: flex;
+  gap: 10px;
+}
+.ask input,
+.ask-talk {
+  font: inherit;
+  /* 16px stops iOS from zooming the page when the field takes focus. */
+  font-size: 16px;
+  color: #cfe9ee;
+  background: rgba(4, 16, 26, 0.72);
+  border: 1px solid rgba(95, 220, 255, 0.35);
+  border-radius: 999px;
+  padding: 12px 18px;
+  min-height: 48px;
+}
+.ask input { flex: 1; min-width: 0; }
+.ask input::placeholder { color: rgba(207, 233, 238, 0.4); }
+.ask-talk {
+  min-width: 108px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #5fdcff;
+  touch-action: manipulation;
+}
+.ask input:focus-visible,
+.ask-talk:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
+
+/* Phone: the side rails and the key hints make no sense on a touch screen. */
+@media (max-width: 600px) {
+  .rail, .hud-bottom, .brand-sub { display: none; }
+  .hud-top { padding: 0 16px; padding-top: env(safe-area-inset-top); }
+  .log { width: 92vw; bottom: calc(84px + env(safe-area-inset-bottom)); }
+  /* Below the brand line, which it covered at this width. */
+  .tool-badge { top: calc(104px + env(safe-area-inset-top)); }
+}
