@@ -595,7 +595,9 @@ export function createSpeaker(): Speaker {
 
       let read: (() => number) | null = null
       const ctx = outputContext()
-      if (ctx) {
+      // A suspended context swallows the sound: the element plays into silence.
+      // A phone suspends it when the page leaves view or another app takes audio.
+      if (ctx?.state === 'running') {
         try {
           const analyser = ctx.createAnalyser()
           analyser.fftSize = 256

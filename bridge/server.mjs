@@ -1,10 +1,10 @@
 /**
  * JARVIS local bridge.
  *
- * The browser is the face and the voice. Hermes Agent is the brain: each
- * question goes to its API server, and the reply streams back over a WebSocket.
- * The HUD tools (panels, blades, interface controls) are served to Hermes as
- * MCP servers on a second loopback port.
+ * The browser is the face and the voice. The brain is one Claude Agent SDK
+ * session (brain.mjs): each question goes to it, and the reply streams back
+ * over a WebSocket. The HUD tools (panels, blades, interface controls) are also
+ * served to Hermes cron jobs as MCP servers on a second loopback port.
  *
  *   node bridge/server.mjs
  */
@@ -13,6 +13,7 @@
 import { WebSocketServer } from 'ws'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
+import { createBrain } from './brain.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -90,14 +91,6 @@ function originAllowed(origin) {
 const ALLOWED_LOGIN = process.env.JARVIS_ALLOWED_LOGIN ?? 'jimever333@gmail.com'
 const loginAllowed = (req) => req.headers['tailscale-user-login'] === ALLOWED_LOGIN
 
-// Hermes Agent API server. The key stays in ~/.hermes/.env.
-const HERMES_URL = process.env.HERMES_URL ?? 'http://127.0.0.1:8642'
-const HERMES_KEY =
-  process.env.API_SERVER_KEY ??
-  readFileSync(join(homedir(), '.hermes/.env'), 'utf8').match(/^API_SERVER_KEY=(.*)$/m)?.[1].trim()
-const MODEL = process.env.JARVIS_MODEL ?? 'haiku'
-const PROVIDER = process.env.JARVIS_PROVIDER ?? 'claude-subscription-directsdk-experimental'
-const CONVERSATION = process.env.JARVIS_CONVERSATION ?? 'jarvis-hud'
 
 // Local speech: Kokoro speaks, and jarvis-web holds the Faster-Whisper model.
 const KOKORO_URL = process.env.KOKORO_URL ?? 'http://127.0.0.1:8880/v1/audio/speech'
@@ -107,7 +100,7 @@ const STT_URL = process.env.JARVIS_STT_URL ?? 'http://127.0.0.1:8790/stt'
 // Hermes reaches the HUD tools here. This port is never published.
 const MCP_PORT = Number(process.env.JARVIS_MCP_PORT ?? 8788)
 
-// The persona is Hermes's own (SOUL.md). This adds only what the HUD needs.
+// The persona is ~/.hermes/SOUL.md. This adds only what the HUD needs.
 const HUD_NOTE = `This is a voice call through the JARVIS heads-up display. Your
 reply is spoken aloud: one to three plain sentences, no lists, no markdown.
 
@@ -549,6 +542,8 @@ const handleRequest = async (req, res) => {
           // Markdown is not speech.
           input: text.replace(/[*`#]/g, ''),
           response_format: 'mp3',
+          // Kokoro peaks near -8 dB, which is quiet next to other phone audio.
+          volume_multiplier: 2,
         }),
       })
       if (!upstream.ok) {
@@ -689,7 +684,6 @@ const wss = new WebSocketServer({
 server.listen(PORT, '127.0.0.1')
 
 console.log(`[jarvis] bridge listening on 127.0.0.1:${PORT}`)
-console.log(`[jarvis] brain Hermes at ${HERMES_URL} · model ${MODEL}`)
 console.log(
   '[jarvis] accepting local dev origins' +
     (EXTRA_ORIGINS.size ? ` plus ${[...EXTRA_ORIGINS].join(', ')}` : '') +
@@ -728,6 +722,13 @@ const HUD_SERVERS = {
   '/display': () => displayServer((panel) => broadcast({ type: 'panel', panel }), showBlade),
   '/ui': () => uiServer((op, args) => broadcast({ type: 'ui', op, args })),
 }
+
+// The brain: one Claude Agent SDK session for every page. See brain.mjs.
+const brain = createBrain(
+  { jarvis: HUD_SERVERS['/display'](), jarvis_ui: HUD_SERVERS['/ui']() },
+  HUD_NOTE,
+  broadcast,
+)
 
 http
   .createServer(async (req, res) => {
@@ -850,98 +851,10 @@ wss.on('connection', (socket) => {
   const send = (msg) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg))
   }
-  send({ type: 'ready', servers: ['hermes'] })
+  send({ type: 'ready', servers: ['claude'] })
   const brief = briefBlade()
   if (brief) send({ type: 'blade', blade: brief })
   for (const blade of taskBlades(true)) send({ type: 'blade', blade })
-
-  /** The turn in flight. A new question or an interrupt aborts it. */
-  let turn = null
-  // Run id of the command that waits for Jimmy's answer.
-  let pending = null
-
-  async function runTurn(text, id) {
-    turn?.abort()
-    const controller = (turn = new AbortController())
-    pending = null
-    // The page ignores frames that carry another question's id.
-    const sendTurn = (msg) => send({ ...msg, ask: id })
-    const said = []
-    const waiting = stoppedTasks().filter((t) => t.question).map((t) => t.id)
-    // Jarvis cannot see the blades, so each turn tells him which tasks wait.
-    const taskNote = waiting.length
-      ? `\n\nDelegated tasks that wait for sir's answer: ${waiting.join(', ')}. Tell him, and read each with the delegate_show tool.`
-      : ''
-    try {
-      // Chat completions, not /v1/responses: only this route asks before a flagged command.
-      const res = await fetch(`${HERMES_URL}/v1/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${HERMES_KEY}`,
-          // One session per day: Hermes keeps the history, and a new day reads the persona again.
-          'x-hermes-session-id': `${CONVERSATION}-${new Date().toLocaleDateString('sv')}`,
-        },
-        body: JSON.stringify({
-          model: MODEL,
-          provider: PROVIDER,
-          stream: true,
-          messages: [
-            { role: 'system', content: HUD_NOTE + taskNote },
-            { role: 'user', content: text },
-          ],
-        }),
-        signal: controller.signal,
-      })
-      if (!res.ok) throw new Error(`Hermes answered ${res.status}: ${await res.text()}`)
-
-      const decoder = new TextDecoder()
-      let buf = ''
-      let event = ''
-      for await (const chunk of res.body) {
-        buf += decoder.decode(chunk, { stream: true })
-        const lines = buf.split('\n')
-        buf = lines.pop()
-        for (const line of lines) {
-          if (line.startsWith('event:')) event = line.slice(6).trim()
-          if (!line.startsWith('data:')) continue
-          const kind = event
-          event = ''
-          let ev
-          try {
-            ev = JSON.parse(line.slice(5))
-          } catch {
-            continue
-          }
-          if (process.env.JARVIS_DEBUG === '1') console.log('[hermes]', kind, line.slice(0, 300))
-          if (kind === 'approval.request') {
-            pending = ev.run_id
-            sendTurn({ type: 'approval', command: ev.command, description: ev.description })
-          } else if (kind === 'hermes.tool.progress') {
-            // Drawing the HUD is not work to announce.
-            if (ev.status === 'running' && !/jarvis/i.test(ev.tool ?? '')) {
-              sendTurn({ type: 'tool', name: ev.tool })
-            }
-          } else if (!kind) {
-            if (ev.error) throw new Error(ev.error.message ?? 'The turn failed.')
-            // Hermes sends each message whole, not word by word.
-            const part = (ev.choices?.[0]?.delta?.content ?? '').trim()
-            if (part) {
-              said.push(part)
-              sendTurn({ type: 'text', delta: part + ' ' })
-            }
-          }
-        }
-      }
-      sendTurn({ type: 'done', text: said.join(' ') })
-    } catch (err) {
-      if (controller.signal.aborted) return
-      console.error('[jarvis] turn failed:', err)
-      sendTurn({ type: 'error', message: String(err?.message ?? err) })
-    } finally {
-      if (turn === controller) turn = pending = null
-    }
-  }
 
   socket.on('message', (raw) => {
     let msg
@@ -951,9 +864,14 @@ wss.on('connection', (socket) => {
       return
     }
     if (msg.type === 'ask' && typeof msg.text === 'string') {
-      void runTurn(msg.text, typeof msg.id === 'string' ? msg.id : null)
+      const waiting = stoppedTasks().filter((t) => t.question).map((t) => t.id)
+      // Jarvis cannot see the blades, so each turn tells him which tasks wait.
+      const taskNote = waiting.length
+        ? `[Note from the HUD: delegated tasks that wait for sir's answer: ${waiting.join(', ')}. Tell him, and read each with the delegate_show tool.]\n\n`
+        : ''
+      brain.ask(taskNote + msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
-    if (msg.type === 'interrupt') turn?.abort()
+    if (msg.type === 'interrupt') brain.interrupt()
     if (msg.type === 'shown' && drawn.has(msg.id)) {
       const failed = Array.isArray(msg.failed) ? msg.failed.map(String) : []
       const images = Number(msg.images) || 0
@@ -964,23 +882,10 @@ wss.on('connection', (socket) => {
       )
       drawn.delete(msg.id)
     }
-    if (msg.type === 'approve' && pending) {
-      // Anything but an explicit approval is a denial.
-      const choice = msg.choice === 'once' ? 'once' : 'deny'
-      const run = pending
-      pending = null
-      fetch(`${HERMES_URL}/v1/runs/${run}/approval`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${HERMES_KEY}` },
-        body: JSON.stringify({ choice }),
-      })
-        .then((r) => r.ok || console.error('[jarvis] approval answered', r.status))
-        .catch((err) => console.error('[jarvis] approval failed:', err))
-    }
+    if (msg.type === 'approve') brain.approve(msg.choice)
   })
 
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
-    turn?.abort()
   })
 })

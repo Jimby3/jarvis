@@ -155,22 +155,34 @@ let firstReady = deferred()
 
 let everConnected = false
 
-/** Backoff for the automatic re-dial. It gives up after the last delay rather
- *  than retrying forever — a bridge that has been down for half a minute is
- *  usually one you stopped on purpose, and the next ask() re-dials anyway. */
-const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000, 8000]
+/** Backoff for the automatic re-dial: doubles from half a second to a cap of
+ *  eight, then retries forever — a phone that slept or changed network has to
+ *  recover without a page reload. */
+const RECONNECT_MAX_MS = 8000
 let attempt = 0
 let reconnectTimer = 0
 
 function scheduleReconnect() {
-  if (attempt >= RECONNECT_DELAYS.length) return
-  const delay = RECONNECT_DELAYS[attempt]
+  const delay = Math.min(500 * 2 ** attempt, RECONNECT_MAX_MS)
   attempt += 1
   clearTimeout(reconnectTimer)
   reconnectTimer = window.setTimeout(() => {
-    void connect().catch(() => {})
+    // A failed dial never reaches the 'lost' branch of onclose, so it has to
+    // re-arm the timer itself.
+    void connect().catch(scheduleReconnect)
   }, delay)
 }
+
+/** The page is back in view or the network returned: dial now, not after
+ *  whatever is left of a background-throttled backoff. */
+function redial() {
+  if (!everConnected || isConnected() || document.hidden) return
+  attempt = 0
+  clearTimeout(reconnectTimer)
+  void connect().catch(scheduleReconnect)
+}
+document.addEventListener('visibilitychange', redial)
+window.addEventListener('online', redial)
 
 /**
  * One message listener per socket, owning everything that isn't part of a

@@ -55,7 +55,7 @@ const AWAIT_SPEECH_MS = 14000
 /** After an answer, how long the mic stays open for a follow-up before he
  *  drops back to standby. Long enough that you don't have to say the name
  *  again to continue a thought. */
-const FOLLOW_UP_MS = 11000
+const FOLLOW_UP_MS = 30000
 
 /** crypto.randomUUID needs a secure context, which a LAN address over plain
  *  http is not. Not worth failing a whole turn over an id. */
@@ -89,6 +89,8 @@ export default function App() {
    * the phase, the speaker, or the busy state on its way to the floor.
    */
   const turn = useRef(0)
+  /** The question that has no answer yet. A pause can split one thought in two. */
+  const unanswered = useRef('')
   const booting = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const voicePoll = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -133,6 +135,9 @@ export default function App() {
   const respond = async (said: string): Promise<void> => {
     const mine = ++turn.current
     const stale = () => mine !== turn.current
+    // He kept talking after a pause: this is the rest of the question, not a new one.
+    if (unanswered.current) said = `${unanswered.current} ${said}`
+    unanswered.current = said
 
     clearIdle()
     const s = store.getState()
@@ -161,6 +166,7 @@ export default function App() {
           if (stale()) return
           if (!started) {
             started = true
+            unanswered.current = ''
             store.getState().setPhase('speaking')
             // The answer arriving is what ends the tool phase — a timer would
             // clear the readout while a slow tool was still running.
@@ -179,8 +185,6 @@ export default function App() {
           // which also broke the reactor's lip-sync for the remainder.
           if (!started) store.getState().setPhase('tooling')
           store.getState().setActiveTool(name)
-          sfx.play('tool')
-          music.working(true)
           // Say something the moment work starts — a tool can take ten seconds
           // and silence that long reads as a crash. Once per turn only; a
           // chain of five tools shouldn't produce five apologies.
@@ -215,6 +219,7 @@ export default function App() {
         .setError(err instanceof Error ? err.message : 'Something went wrong.')
     } finally {
       if (!stale()) {
+        unanswered.current = ''
         speaker.current = null
         sfx.duck(false)
         music.duck(false)
@@ -390,12 +395,6 @@ export default function App() {
     // Must happen inside the click handler — browsers won't start an
     // AudioContext or speech synthesis without a user gesture.
     await sfx.unlockAudio()
-    sfx.play('boot')
-    // The score. Must be started from inside this click handler for the same
-    // reason as the rest of the audio.
-    music.enable()
-    music.playBoot()
-    music.startAmbient()
 
     s.setPhase('boot')
 
