@@ -69,6 +69,14 @@ export function watchUi(fn: (op: string, args: any) => void): void {
   if (usingBridge) bridge.watchUi(fn)
 }
 
+export function watchApproval(fn: (command: string) => void): void {
+  if (usingBridge) bridge.watchApproval(fn)
+}
+
+export function approve(yes: boolean): void {
+  if (usingBridge) bridge.approve(yes)
+}
+
 /**
  * The one thing the bridge asks US for.
  *

@@ -1936,6 +1936,38 @@ kbd {
 .ask input:focus-visible,
 .ask-talk:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
 
+/* Above everything: a flagged command waits here for a yes or no. */
+.approval {
+  position: fixed;
+  z-index: 7;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(92vw, 520px);
+  padding: 18px;
+  color: #cfe9ee;
+  background: rgba(4, 16, 26, 0.94);
+  border: 1px solid #ffb347;
+  border-radius: 14px;
+}
+.approval p { margin: 0 0 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #ffb347; }
+.approval pre { margin: 0 0 14px; max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 14px; }
+.approval div { display: flex; gap: 10px; }
+.approval button {
+  flex: 1;
+  min-height: 48px;
+  font: inherit;
+  font-size: 16px;
+  color: #cfe9ee;
+  background: transparent;
+  border: 1px solid rgba(95, 220, 255, 0.35);
+  border-radius: 999px;
+  touch-action: manipulation;
+}
+.approval .approval-yes { color: #04101a; background: #ffb347; border-color: #ffb347; }
+.approval button:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
+.approval small { display: block; margin-top: 10px; opacity: 0.6; }
+
 /* Phone: the side rails and the key hints make no sense on a touch screen. */
 @media (max-width: 600px) {
   .rail, .hud-bottom, .brand-sub { display: none; }

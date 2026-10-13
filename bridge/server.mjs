@@ -747,28 +747,34 @@ wss.on('connection', (socket) => {
 
   /** The turn in flight. A new question or an interrupt aborts it. */
   let turn = null
+  // Run id of the command that waits for Jimmy's answer.
+  let pending = null
 
   async function runTurn(text, id) {
     turn?.abort()
     const controller = (turn = new AbortController())
+    pending = null
     // The page ignores frames that carry another question's id.
     const sendTurn = (msg) => send({ ...msg, ask: id })
     const said = []
     try {
-      const res = await fetch(`${HERMES_URL}/v1/responses`, {
+      // Chat completions, not /v1/responses: only this route asks before a flagged command.
+      const res = await fetch(`${HERMES_URL}/v1/chat/completions`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           authorization: `Bearer ${HERMES_KEY}`,
+          // One named session: Hermes keeps the history.
+          'x-hermes-session-id': CONVERSATION,
         },
         body: JSON.stringify({
           model: MODEL,
           provider: PROVIDER,
-          input: text,
-          // One named conversation: Hermes keeps the history.
-          conversation: CONVERSATION,
           stream: true,
-          instructions: HUD_NOTE,
+          messages: [
+            { role: 'system', content: HUD_NOTE },
+            { role: 'user', content: text },
+          ],
         }),
         signal: controller.signal,
       })
@@ -776,36 +782,39 @@ wss.on('connection', (socket) => {
 
       const decoder = new TextDecoder()
       let buf = ''
+      let event = ''
       for await (const chunk of res.body) {
         buf += decoder.decode(chunk, { stream: true })
         const lines = buf.split('\n')
         buf = lines.pop()
         for (const line of lines) {
+          if (line.startsWith('event:')) event = line.slice(6).trim()
           if (!line.startsWith('data:')) continue
+          const kind = event
+          event = ''
           let ev
           try {
             ev = JSON.parse(line.slice(5))
           } catch {
             continue
           }
-          if (process.env.JARVIS_DEBUG === '1') console.log('[hermes]', line.slice(0, 300))
-          const item = ev.item ?? {}
-          if (ev.type === 'response.output_item.added' && item.type === 'function_call') {
+          if (process.env.JARVIS_DEBUG === '1') console.log('[hermes]', kind, line.slice(0, 300))
+          if (kind === 'approval.request') {
+            pending = ev.run_id
+            sendTurn({ type: 'approval', command: ev.command, description: ev.description })
+          } else if (kind === 'hermes.tool.progress') {
             // Drawing the HUD is not work to announce.
-            if (!/jarvis/i.test(item.name ?? '')) sendTurn({ type: 'tool', name: item.name })
-          } else if (ev.type === 'response.output_item.done' && item.type === 'message') {
+            if (ev.status === 'running' && !/jarvis/i.test(ev.tool ?? '')) {
+              sendTurn({ type: 'tool', name: ev.tool })
+            }
+          } else if (!kind) {
+            if (ev.error) throw new Error(ev.error.message ?? 'The turn failed.')
             // Hermes sends each message whole, not word by word.
-            const part = (item.content ?? [])
-              .filter((c) => c.type === 'output_text')
-              .map((c) => c.text)
-              .join('')
-              .trim()
+            const part = (ev.choices?.[0]?.delta?.content ?? '').trim()
             if (part) {
               said.push(part)
               sendTurn({ type: 'text', delta: part + ' ' })
             }
-          } else if (ev.type === 'response.failed') {
-            throw new Error(ev.response?.error?.message ?? 'The turn failed.')
           }
         }
       }
@@ -815,7 +824,7 @@ wss.on('connection', (socket) => {
       console.error('[jarvis] turn failed:', err)
       sendTurn({ type: 'error', message: String(err?.message ?? err) })
     } finally {
-      if (turn === controller) turn = null
+      if (turn === controller) turn = pending = null
     }
   }
 
@@ -830,6 +839,19 @@ wss.on('connection', (socket) => {
       void runTurn(msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
     if (msg.type === 'interrupt') turn?.abort()
+    if (msg.type === 'approve' && pending) {
+      // Anything but an explicit approval is a denial.
+      const choice = msg.choice === 'once' ? 'once' : 'deny'
+      const run = pending
+      pending = null
+      fetch(`${HERMES_URL}/v1/runs/${run}/approval`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${HERMES_KEY}` },
+        body: JSON.stringify({ choice }),
+      })
+        .then((r) => r.ok || console.error('[jarvis] approval answered', r.status))
+        .catch((err) => console.error('[jarvis] approval failed:', err))
+    }
   })
 
   socket.on('close', () => {

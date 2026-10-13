@@ -22,6 +22,7 @@ type Frame = {
   type?: string
   delta?: string
   name?: string
+  command?: string
   text?: string
   message?: string
   panel?: Panel
@@ -95,6 +96,17 @@ export function watchBlades(fn: (blade: Blade) => void) {
  *  so the change is on screen as he says it, which means they cannot ride back
  *  on the turn's result. The op/args pair stays untyped here on purpose — this
  *  module is a transport, and the store is where the shape is decided. */
+/** Hermes holds a flagged command until the page answers. */
+let onApproval: ((command: string) => void) | null = null
+export function watchApproval(fn: (command: string) => void) {
+  onApproval = fn
+}
+export function approve(yes: boolean): void {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'approve', choice: yes ? 'once' : 'deny' }))
+  }
+}
+
 let onUi: ((op: string, args: any) => void) | null = null
 export function watchUi(fn: (op: string, args: any) => void) {
   onUi = fn
@@ -203,6 +215,8 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'approval' && msg.command) {
+      onApproval?.(msg.command)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.

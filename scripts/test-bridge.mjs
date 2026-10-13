@@ -14,6 +14,8 @@ ws.on('message', (raw) => {
   const msg = JSON.parse(raw.toString())
   kinds.add(msg.type)
   console.log(((Date.now() - start) / 1000).toFixed(1), JSON.stringify(msg).slice(0, 400))
+  // APPROVE=once or APPROVE=deny answers an approval card.
+  if (msg.type === 'approval') ws.send(JSON.stringify({ type: 'approve', choice: process.env.APPROVE }))
   if (msg.type === 'done' || msg.type === 'error') {
     console.assert(msg.type === 'done' && msg.text, 'FAIL: no answer')
     console.log(msg.type === 'done' && msg.text ? 'PASS' : 'FAIL', [...kinds].join(','))
