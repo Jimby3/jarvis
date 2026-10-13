@@ -1,0 +1,23 @@
+// Self-check: one question through the running bridge. Prints every frame.
+//   node scripts/test-bridge.mjs "Show the disk usage on a panel."
+import WebSocket from 'ws'
+
+const question = process.argv[2] ?? 'What is two plus two?'
+const ws = new WebSocket('ws://127.0.0.1:8787/ws', {
+  headers: { 'tailscale-user-login': 'jimever333@gmail.com' },
+  origin: 'http://localhost:5173',
+})
+const start = Date.now()
+const kinds = new Set()
+ws.on('open', () => ws.send(JSON.stringify({ type: 'ask', text: question, id: 't1' })))
+ws.on('message', (raw) => {
+  const msg = JSON.parse(raw.toString())
+  kinds.add(msg.type)
+  console.log(((Date.now() - start) / 1000).toFixed(1), JSON.stringify(msg).slice(0, 400))
+  if (msg.type === 'done' || msg.type === 'error') {
+    console.assert(msg.type === 'done' && msg.text, 'FAIL: no answer')
+    console.log(msg.type === 'done' && msg.text ? 'PASS' : 'FAIL', [...kinds].join(','))
+    ws.close()
+  }
+})
+ws.on('error', (err) => { console.error('FAIL', err.message); process.exit(1) })
