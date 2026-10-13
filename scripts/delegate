@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Hand a task to Claude Code. Keep its result, and its question for Jimmy.
+#   delegate start <dir> <task>    start a task, print its id
+#   delegate list                  one line per task: id, state, task
+#   delegate show <id>             the task, its question, its result
+#   delegate answer <id> <text>    resume the task with Jimmy's answer
+set -euo pipefail
+ROOT="$HOME/.hermes/jarvis/tasks"
+CLAUDE="$HOME/.local/bin/claude"
+
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$1" "$2" 2>/dev/null || true; }
+
+state() {
+  if [ -s "$1/question.md" ] && [ -e "$1/done" ]; then echo question
+  elif [ -e "$1/done" ]; then echo done
+  else echo running; fi
+}
+
+# run <id> <prompt> [session to resume]
+run() {
+  local d="$ROOT/$1"
+  rm -f "$d/done" "$d/question.md"
+  # shortcut: acceptEdits lets the task edit files but not run most commands, widen it per project when a task needs more.
+  systemd-run --user --quiet --collect --unit "jarvis-task-$1-$(date +%s)" \
+    --working-directory "$(cat "$d/dir")" \
+    bash -c '"$0" -p "$1" --permission-mode acceptEdits --add-dir "$2" --output-format json ${3:+--resume "$3"} > "$2/result.json" 2> "$2/error.log"; touch "$2/done"' \
+    "$CLAUDE" "$2" "$d" "${3:-}"
+}
+
+case "${1:-}" in
+  start)
+    dir=$(realpath -e "$2")
+    # Other accounts on this server are off limits.
+    case "$dir/" in "$HOME"/*) ;; *) echo "refused: $dir is outside $HOME" >&2; exit 1 ;; esac
+    id="$(date +%m%d-%H%M%S)"
+    mkdir -p "$ROOT/$id"
+    echo "$dir" > "$ROOT/$id/dir"
+    echo "$3" > "$ROOT/$id/task"
+    run "$id" "$3
+
+Jimmy is not here. If you need a decision from him, do not guess: write the question to $ROOT/$id/question.md and stop. End with a short report of what you changed and what you verified."
+    echo "$id"
+    ;;
+  list)
+    for d in "$ROOT"/*/; do
+      [ -e "$d/task" ] || continue
+      echo "$(basename "$d")  $(state "$d")  $(head -c 80 "$d/task" | tr '\n' ' ')"
+    done
+    ;;
+  show)
+    d="$ROOT/$2"
+    echo "Task: $(cat "$d/task")"
+    echo "Folder: $(cat "$d/dir")"
+    echo "State: $(state "$d")"
+    [ -s "$d/question.md" ] && { echo "Question:"; cat "$d/question.md"; }
+    [ -e "$d/done" ] && { echo "Result:"; field "$d/result.json" result; cat "$d/error.log"; }
+    ;;
+  answer)
+    d="$ROOT/$2"
+    [ -e "$d/done" ] || { echo "refused: task $2 still runs" >&2; exit 1; }
+    session=$(field "$d/result.json" session_id)
+    [ -n "$session" ] || { echo "refused: task $2 has no session to resume" >&2; exit 1; }
+    run "$2" "Jimmy answers: $3" "$session"
+    echo "resumed $2"
+    ;;
+  *)
+    sed -n 2,6p "$0" >&2; exit 1 ;;
+esac

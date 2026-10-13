@@ -792,8 +792,8 @@ wss.on('connection', (socket) => {
         headers: {
           'content-type': 'application/json',
           authorization: `Bearer ${HERMES_KEY}`,
-          // One named session: Hermes keeps the history.
-          'x-hermes-session-id': CONVERSATION,
+          // One session per day: Hermes keeps the history, and a new day reads the persona again.
+          'x-hermes-session-id': `${CONVERSATION}-${new Date().toLocaleDateString('sv')}`,
         },
         body: JSON.stringify({
           model: MODEL,
