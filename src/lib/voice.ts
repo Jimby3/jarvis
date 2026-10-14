@@ -4,6 +4,7 @@ import { speakingNow, speakingSince } from './tts'
 import { report } from './bridge'
 import { startVad, type Vad } from './vad'
 import { caps } from './capabilities'
+import { heard } from './timeline'
 
 /**
  * The voice loop.
@@ -370,6 +371,7 @@ export const diag = {
  *  the difference between debugging it and speculating about it. */
 function drop(why: string) {
   report(`dropped: ${why}`)
+  heard('drop', why)
   diag.dropped = why
 }
 
@@ -459,6 +461,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
     sendNow = false
     if (mode === 'deaf') return
     report(`segment in mode ${mode}`)
+    heard('stt-sent', mode)
     const t0 = performance.now()
     try {
       const res = await fetch(`${BRIDGE_HTTP_URL}/stt`, {
@@ -476,6 +479,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       const { text } = (await res.json()) as { text?: string }
       const said = (text ?? '').trim()
       diag.lastError = ''
+      heard('stt', said)
 
       if (!said) {
         drop('nothing intelligible in the segment')
@@ -535,6 +539,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       diag.mode = mode
       diag.sessions++
       if (mode === 'deaf') return
+      heard('vad-start', mode)
       // Standing down mid-thought throws the thought away with it. Otherwise
       // held text would surface as the opening of the *next* conversation.
       if (mode === 'wake') assemble.cancel()
@@ -550,7 +555,8 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
         h.onSpeechStart()
       }
     },
-    onEnd: (blob) => {
+    onEnd: (blob, ms) => {
+      heard('vad-end', `${Math.round(ms)} ms`)
       pendingAudio.push(blob)
       void drain()
     },
@@ -671,6 +677,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
       drop('echo of his own voice')
       return
     }
+    heard('stt', text)
     diag.heard = text
     diag.heardAt = Date.now()
     if (mode === 'wake') {

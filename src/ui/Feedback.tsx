@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { sendFeedback } from '../lib/bridge'
+import { lastTurns } from '../lib/timeline'
 
-/** Bottom-right button: a short note for sir, saved by the bridge to ~/.hermes/jarvis/feedback.jsonl. */
+/** Bottom-right button: a short note for sir, saved by the bridge to ~/.hermes/jarvis/feedback.jsonl
+ *  with the last 3 turns' timeline. */
 export function Feedback() {
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState('')
@@ -31,7 +33,7 @@ export function Feedback() {
         const text = field.value.trim()
         if (!text) return
         setStatus('Sending…')
-        if (await sendFeedback(text)) {
+        if (await sendFeedback(text, lastTurns(3))) {
           field.value = ''
           setStatus('Saved. Thank you.')
           setTimeout(close, 1200)

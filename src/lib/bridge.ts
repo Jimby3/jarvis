@@ -1,6 +1,7 @@
 import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
+import type { TurnEvent } from './timeline'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -117,11 +118,16 @@ if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (e) => report(`rejection: ${e.reason}`))
 }
 
+/** One timeline event; see timeline.ts. Lost while the socket is down. */
+export function sendTurnEvent(e: TurnEvent): void {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'turn', ...e }))
+}
+
 /** A note from the feedback button. Resolves true once the bridge has saved it. */
 let onFeedback: ((ok: boolean) => void) | null = null
-export function sendFeedback(text: string): Promise<boolean> {
+export function sendFeedback(text: string, turns: TurnEvent[]): Promise<boolean> {
   if (socket?.readyState !== WebSocket.OPEN) return Promise.resolve(false)
-  socket.send(JSON.stringify({ type: 'feedback', text }))
+  socket.send(JSON.stringify({ type: 'feedback', text, turns }))
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), 5000)
     onFeedback = (ok) => {

@@ -9,6 +9,7 @@ import {
 import * as kokoro from './kokoro'
 import { caps } from './capabilities'
 import { report } from './bridge'
+import { answered } from './timeline'
 
 /**
  * Speech output.
@@ -522,6 +523,7 @@ export function createSpeaker(): Speaker {
       }
 
       u.onstart = () => {
+        answered('audio', text.slice(0, 40))
         started = true
         diag.started++
         diag.lastError = ''
@@ -535,7 +537,10 @@ export function createSpeaker(): Speaker {
           speechSynthesis.resume()
         }, 5000)
       }
-      u.onend = finish
+      u.onend = () => {
+        answered('audio-end')
+        finish()
+      }
       // Swallowing this was a mistake. When the OS voice fails there is no
       // other signal at all — no exception, no silence you can detect from
       // code — so an unlogged onerror turns a broken voice into an unexplained
@@ -637,10 +642,14 @@ export function createSpeaker(): Speaker {
       // SpeechSynthesisUtterance.onstart, and it is what makes the diagnostics
       // verdict — and the T self-test — tell the truth on the premium path.
       audio.onplaying = () => {
+        answered('audio', text.slice(0, 40))
         diag.started++
         diag.lastError = ''
       }
-      audio.onended = finish
+      audio.onended = () => {
+        if (!done) answered('audio-end')
+        finish()
+      }
       audio.onerror = () => {
         // A decode or network failure on a blob we already hold is rare, but
         // silent when it happens: the sentence simply never plays and the queue
@@ -652,11 +661,16 @@ export function createSpeaker(): Speaker {
       // The one that matters for barge-in: cancel() pauses the element, and a
       // paused element never fires `ended`. Without this the promise never
       // settles and every await behind it hangs for the life of the page.
-      audio.onpause = finish
+      // A natural end fires `pause` before `ended`.
+      audio.onpause = () => {
+        if (!done) answered(audio.ended ? 'audio-end' : 'audio-pause', audio.ended ? undefined : cancelled ? 'cancel' : 'system')
+        finish()
+      }
       void audio.play().catch((err) => {
         diag.failures++
         diag.lastError = String((err as Error)?.name ?? 'play-rejected')
         report(`speech did not play: ${diag.lastError}`)
+        answered('audio-error', diag.lastError)
         finish()
       })
     })

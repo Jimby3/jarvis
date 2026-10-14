@@ -8,6 +8,7 @@ import { Feedback } from './ui/Feedback'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { report } from './lib/bridge'
+import { answered, asked, heard } from './lib/timeline'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
 import * as sfx from './lib/sfx'
 import * as music from './lib/music'
@@ -144,11 +145,14 @@ export default function App() {
   // -- one turn -------------------------------------------------------------
 
   const respond = async (said: string): Promise<void> => {
+    const busy = ['thinking', 'tooling', 'speaking'].includes(store.getState().phase)
+    if (busy) answered('interrupt', 'new question')
     const mine = ++turn.current
     const stale = () => mine !== turn.current
     // He kept talking after a pause: this is the rest of the question, not a new one.
     if (unanswered.current) said = `${unanswered.current} ${said}`
     unanswered.current = said
+    asked(said)
 
     clearIdle()
     const s = store.getState()
@@ -178,6 +182,7 @@ export default function App() {
         onText: (delta) => {
           if (stale()) return
           if (!started) {
+            answered('first-token')
             started = true
             unanswered.current = ''
             store.getState().setPhase('speaking')
@@ -222,9 +227,11 @@ export default function App() {
 
       await spk.end()
       if (stale()) return
+      answered('done')
       sfx.play('done')
     } catch (err) {
       if (stale()) return
+      answered('error', err instanceof Error ? err.message : String(err))
       console.error(err)
       sfx.play('error')
       store
@@ -269,6 +276,7 @@ export default function App() {
   const onWake = (trailing: string) => {
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot') return
+    heard('wake', trailing)
 
     store.getState().setError(null)
     sfx.play('wake')
@@ -297,7 +305,7 @@ export default function App() {
    * Someone started talking. This is the whole point of the rewrite: he stops,
    * immediately, whatever he was doing.
    */
-  const onSpeechStart = () => {
+  const onSpeechStart = (cause: string) => {
     clearIdle()
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot' || phase === 'dormant') return
@@ -309,6 +317,7 @@ export default function App() {
 
     silence()
     if (wasBusy) {
+      answered('interrupt', cause)
       // Abandon the answer in flight. The turn counter moves in respond()'s
       // replacement; bumping it here covers the case where nothing replaces it.
       turn.current++
@@ -333,7 +342,7 @@ export default function App() {
       phase === 'tooling' ||
       phase === 'speaking'
     ) {
-      onSpeechStart()
+      onSpeechStart('space')
       listen(AWAIT_SPEECH_MS)
     } else {
       onWake('')
@@ -344,13 +353,15 @@ export default function App() {
   const holdStart = () => {
     const s = store.getState()
     report(`hold in phase ${s.phase}, mic ${s.micPhone ? 'phone' : 'server'}, hands-free ${s.handsFree}`)
-    if (s.phase !== 'dormant') onSpeechStart() // stops an answer in flight
+    heard('hold-start', s.phase)
+    if (s.phase !== 'dormant') onSpeechStart('hold') // stops an answer in flight
     listen(AWAIT_SPEECH_MS)
     clearIdle() // no standby while the finger is down
     voice.current?.hold(true)
   }
   const holdEnd = () => {
     if (store.getState().phase !== 'listening') return
+    heard('hold-end')
     voice.current?.hold(false)
     idleTimer.current = setTimeout(goDormant, AWAIT_SPEECH_MS)
   }
@@ -591,8 +602,8 @@ export default function App() {
         if (s.phase !== 'speaking' || s.activeTool) return
         // A phone's speaker sits beside its microphone, so his own voice reads
         // as a barge-in and cuts him off. On a phone a press on the circle stops him.
-        if (matchMedia('(pointer: coarse)').matches) return
-        onSpeechStart()
+        if (matchMedia('(pointer: coarse)').matches) return answered('barge-in-ignored', 'phone')
+        onSpeechStart('barge-in')
       },
       onPartial,
       onUtterance,
@@ -800,7 +811,7 @@ export default function App() {
             const said = field.value.trim()
             if (!said) return
             field.value = ''
-            onSpeechStart() // stops an answer in flight
+            onSpeechStart('typed') // stops an answer in flight
             void respond(said)
           }}
         >

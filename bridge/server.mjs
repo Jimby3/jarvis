@@ -793,6 +793,7 @@ function briefBlade() {
 
 const TASK_DIR = join(homedir(), '.hermes/jarvis/tasks')
 const FEEDBACK_FILE = join(homedir(), '.hermes/jarvis/feedback.jsonl')
+const TURNS_FILE = join(homedir(), '.hermes/jarvis/turns.jsonl')
 // Stopped tasks that were shown already, as id:stop time.
 const told = new Set()
 
@@ -883,9 +884,21 @@ wss.on('connection', (socket) => {
       brain.ask(taskNote + msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
     if (msg.type === 'log') console.log('[page]', String(msg.text).slice(0, 300))
+    if (msg.type === 'turn') {
+      // One line per timeline event from src/lib/timeline.ts.
+      const line = { at: new Date(Number(msg.at) || Date.now()).toISOString(), id: String(msg.id).slice(0, 20), ev: String(msg.ev).slice(0, 40), ms: Number(msg.ms) || 0 }
+      if (msg.text) line.text = String(msg.text).slice(0, 200)
+      try {
+        appendFileSync(TURNS_FILE, JSON.stringify(line) + '\n')
+      } catch (err) {
+        console.error('[jarvis] turn event not saved:', err)
+      }
+    }
     if (msg.type === 'feedback' && typeof msg.text === 'string' && msg.text.trim()) {
       // One JSON line per note, from the feedback button on the HUD.
       const note = { at: new Date().toISOString(), text: msg.text.trim().slice(0, 4000) }
+      // The last turns' timeline, so a note is also a bug report.
+      if (Array.isArray(msg.turns)) note.turns = msg.turns.slice(-300)
       try {
         appendFileSync(FEEDBACK_FILE, JSON.stringify(note) + '\n')
         send({ type: 'feedback', ok: true })
