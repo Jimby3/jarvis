@@ -1,5 +1,7 @@
 # Handoff — Jarvis voice polish (2026-10-14)
 
+Updated at the end of the 2026-10-14 home-server session. See "Done" and "Next".
+
 From a Claude Code session on Jimmy's WSL laptop. Continue the work here, on home-server.
 
 ## What Jimmy wants
@@ -21,29 +23,45 @@ From a Claude Code session on Jimmy's WSL laptop. Continue the work here, on hom
 - Restarting `jarvis-hud` resets the brain session and drops the phone's socket. Say so when
   you restart it.
 
-## Next, in order
-1. **Item 2, per-turn timeline.** The page logs these events with one turn id: VAD start and
-   end, STT sent and returned with the text, brain first token, first TTS audio, playback end,
-   and the interrupt cause (hold press, barge-in, typed input, Talk tap, new question). The bridge
-   writes JSONL, e.g. `~/.hermes/jarvis/turns.jsonl`. A feedback note (`src/ui/Feedback.tsx`,
-   `bridge/server.mjs:886`) should also save the last ~3 turns' timeline, so a note becomes a
-   bug report.
-2. **Item 3:** a repeatable voice test. Headless Chromium with fake-mic WAV clips; task
-   1013-230336 did this ad hoc. Assert transcripts, turn breaks, and no false interrupts.
-3. **Item 5, static and white noise:** use one shared AudioContext (`audio.ts:27,50`,
-   `clap.ts:72`, `sfx.ts:31`, `tts.ts:293`, `vad.ts:103`). Phone browsers, Safari especially,
-   crackle with the mic open and several contexts at different rates. This cause is a guess
-   until it is tested on the phone.
-4. **Item 6:** `tts.ts:655` `audio.onpause = finish` ends a sentence on any system pause.
-   Resume it, or end it only on a real stop.
-5. **Item 7, false barge-in:** room speech became questions (7 of 25 interrupts on 2026-10-13,
-   task 1013-231900). Note: task 1013-233901 says `onSpeechStart` returns early on
-   `(pointer: coarse)`, so on the phone the cut comes from the transcript becoming a new
-   question, not from speech start. Pick a policy and verify it.
-6. **Items 8–10:** end-of-turn detection, first-audio latency (stream TTS), hold-to-talk losing
-   pre-press audio, autoplay `NotAllowedError`, a heartbeat for dead sockets, and a
-   `hermes-gateway` restart for its TTS speed.
-7. **Item 4, decide later:** `jarvis-web` overlaps the HUD. The HUD uses only its `/stt`.
+## Done on 2026-10-14 (home-server session)
+Phase 1 items 2, 3, 5–10 are committed (`c553f97`..`8101703`). One commit per item.
+- **Timeline:** `src/lib/timeline.ts`, `window.__turns`, `~/.hermes/jarvis/turns.jsonl`.
+  A feedback note saves the last 3 turns.
+- **Tests:** `node scripts/test-voice.mjs` (hands-free scene, 9 checks) and
+  `node scripts/test-hold.mjs` (late press keeps the first word). Both run headless against
+  the live HUD and pass.
+- **Audio:** one shared AudioContext (item 5). A system pause resumes the sentence (item 6).
+  A refused `play()` falls back to the shared context (autoplay).
+- **Busy policy (item 7):** while he thinks or speaks, only a stop word or his name counts.
+  Other speech is dropped as room speech.
+- **End of turn (item 8):** wake-word text goes through the assembler, so "Jarvis, what is
+  the tallest … mountain on Mars?" stays one question. `SILENCE_MS` stays 900.
+- **Latency (item 9):** sentences are primed while the previous one plays. The first clause
+  is spoken alone. Gap between sentences went from 7 s to about 1 s. First token to first
+  audio went from 5.3 s to 2.7 s (headless).
+- **Small fixes (item 10):** hold pre-roll (400 ms), socket ping/pong (20 s, drop after 5 s
+  silence), `hermes-gateway` restarted for TTS speed 1.25.
+
+## Findings
+- Speech end to ask: 2.6–3.5 s. Silero waits 900 ms, then Whisper `small.en` int8 takes about
+  2.5 s per clip (1.5 s standalone; server load is about 9 on 12 cores). `beam_size=1` gave
+  no gain.
+- Ask to first token: about 1.3 s. Ask to first audio: 2.7–4.5 s. Kokoro: 1.9 s for 17 words.
+- Headless `play()` to `playing` is 0.7–1.3 s in the HUD but 2–5 ms in a plain page. Likely
+  WebGL CPU load under swiftshader. The phone timeline will show the real value.
+- Phone journal since 2026-10-13: 61 presses with server STT, 14 with the phone recogniser.
+  Hands-free was always off, so Jimmy mostly uses hold to talk.
+
+## Still needs Jimmy's phone
+- Crackle with one shared context (item 5).
+- Real system pauses (item 6) and the autoplay cause.
+- Real gaps between sentences, and echo during barge-in.
+- Read `turns.jsonl` and any feedback note after he uses it.
+
+## Next
+1. **Item 4, decide:** `jarvis-web` overlaps the HUD. The HUD uses only its `/stt`.
+2. **Phase 2, orchestrator** (docs/BACKLOG.md 11–26), after the phone results.
+3. **Faster STT** if speech end to ask still feels slow: a smaller model, or a GPU.
 
 ## Evidence
 - Task results: `~/.hermes/jarvis/tasks/1013-*/result.json` (`.result` field). The voice ones

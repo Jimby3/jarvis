@@ -5,12 +5,12 @@ Written 2026-10-14 from the code and the task results in ~/.hermes/jarvis/tasks/
 
 ## Phase 0 — Solid ground
 
-1. **Commit the work.** `~/services/jarvis` had 17 changed or new files on top of `589d345`.
+1. **Done (`3553ac2`).** **Commit the work.** `~/services/jarvis` had 17 changed or new files on top of `589d345`.
    `~/services/jarvis-web` is not in git; its only backup is `/tmp/jarvis-web-app.py.bak`.
-2. **Per-turn timeline from the phone.** One log line per turn: VAD start/end, STT returned,
+2. **Done (`c553f97`).** **Per-turn timeline from the phone.** One log line per turn: VAD start/end, STT returned,
    first brain token, first audio, playback end, interrupt cause. A Talk-button tap writes no
    log line today, so the interrupts at 23:18:13 and 23:19:17 on 2026-10-13 have no known cause.
-3. **Repeatable voice test.** Task 1013-230336 fed clips to headless Chromium as a fake mic.
+3. **Done (`99b7d9a`, `scripts/test-hold.mjs`).** **Repeatable voice test.** Task 1013-230336 fed clips to headless Chromium as a fake mic.
    Keep that as a script: fixed clips → expected transcript, turn breaks, no false interrupts.
 4. **One phone front end.** `jarvis-hud` and `jarvis-web` overlap. The HUD only calls
    jarvis-web `/stt`; `/talk` saw no requests (task 1013-225659). Merge them, or cut
@@ -18,18 +18,18 @@ Written 2026-10-14 from the code and the task results in ~/.hermes/jarvis/tasks/
 
 ## Phase 1 — Voice feels right
 
-5. **Static / white noise.** Up to five AudioContexts: `src/lib/audio.ts:27,50`, `clap.ts:72`,
+5. **Done, not heard on the phone (`8bb4ff9`).** **Static / white noise.** Up to five AudioContexts: `src/lib/audio.ts:27,50`, `clap.ts:72`,
    `sfx.ts:31`, `tts.ts:293`, `vad.ts:103`. Guess: phone browsers crackle when playback and an
    open mic run in separate contexts. Fix to try: one shared context.
-6. **Replies cut short.** `tts.ts:655` `audio.onpause = finish` ends a sentence on any pause
+6. **Done (`883af2f`).** **Replies cut short.** `tts.ts:655` `audio.onpause = finish` ends a sentence on any pause
    the phone triggers. Resume instead.
-7. **False barge-in.** 7 of 25 interrupts on 2026-10-13 22:54–23:19 were room speech
+7. **Done (`83628a3`): only a stop word or his name counts while he is busy.** **False barge-in.** 7 of 25 interrupts on 2026-10-13 22:54–23:19 were room speech
    (task 1013-231900). Options: mic closed while Jarvis speaks unless held; an
    "addressed to Jarvis" check; a wake word.
-8. **End of turn.** Silero ends after 900 ms of silence; a pause over about 1 s still ends the
+8. **Done (`b61ef6e`, `4173486`): the assembler joins wake-word questions.** **End of turn.** Silero ends after 900 ms of silence; a pause over about 1 s still ends the
    turn. Try a check on whether the sentence sounds finished instead of a fixed timer.
-9. **Latency.** Measure end-of-speech → first audio. Then stream TTS and speak sentence one sooner.
-10. **Small fixes.**
+9. **Done (`baf6313`): priming and first clause; STT is now the slow part.** **Latency.** Measure end-of-speech → first audio. Then stream TTS and speak sentence one sooner.
+10. **Done (`bc26d50`, `3154e61`, `8101703`, gateway restarted).** **Small fixes.**
     - Hold-to-talk drops audio from before the press (1013-230336).
     - Autoplay `NotAllowedError` at 16:37 and 16:51 on 2026-10-13 (1013-233901).
     - Heartbeat for sockets that report OPEN but are dead (1013-074915).
