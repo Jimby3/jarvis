@@ -2,6 +2,7 @@
 # Jimmy's work items, as GitHub issues in each project's repo.
 #   items add <project> <title> [body]   open an issue, print its ref (jarvis#12)
 #   items list [project]                 open items: ref, title, labels
+#   items show <ref>                     title, labels and body of one item
 #   items close <ref> [comment]          close an item
 #   items auto <ref>                     label it "auto": Jarvis may start a Claude task for it
 # A project with no repo of its own goes to wsl-workspace with a "project:<name>" label.
@@ -45,6 +46,10 @@ case "${1:-}" in
         --json number,title,labels --jq ".[] | \"$r#\(.number)  \(.title)  [\(.labels | map(.name) | join(\", \"))]\""
     done
     ;;
+  show)
+    read -r r n <<<"$(split "$2")"
+    gh issue view "$n" -R "$OWNER/$r" --json title,labels,body --jq '"\(.title)  [\(.labels | map(.name) | join(", "))]\n\(.body)"'
+    ;;
   close)
     read -r r n <<<"$(split "$2")"
     gh issue close "$n" -R "$OWNER/$r" ${3:+--comment "$3"} > /dev/null
@@ -57,5 +62,5 @@ case "${1:-}" in
     echo "labelled $r#$n auto"
     ;;
   *)
-    sed -n 2,7p "$0" >&2; exit 1 ;;
+    sed -n 2,8p "$0" >&2; exit 1 ;;
 esac

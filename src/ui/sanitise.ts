@@ -196,8 +196,12 @@ const ALLOWED_CLASSES = new Set([
   'hud-rows', 'hud-row', 'hud-idx', 'hud-main', 'hud-label', 'hud-sub',
   'hud-tag', 'hud-metric', 'hud-unit', 'hud-note', 'hud-img', 'hud-caption',
   'hud-grid', 'hud-bar', 'hud-dim', 'hud-hot',
-  'hud-gallery', 'hud-thumb', 'hud-video', 'hud-embed', 'hud-figure',
+  'hud-gallery', 'hud-thumb', 'hud-video', 'hud-embed', 'hud-figure', 'hud-act',
 ])
+
+/** Tap actions on a blade button. Blades.tsx turns each into a fixed sentence to Jarvis. */
+export const ACTS = ['show', 'stop', 'start'] as const
+const REF = /^[\w.-]+(#\d+)?$/
 
 function narrowClasses(root: Element) {
   root.querySelectorAll('[class]').forEach((el) => {
@@ -222,6 +226,8 @@ export function sanitisePanelHtml(html: string): string {
         // Showing a video result as a line of text was the polite version of
         // refusing to answer.
         'video', 'source', 'iframe',
+        // Only as a tap action: data-act and data-ref, checked below.
+        'button',
       ],
       // No href — a HUD panel isn't clickable, and it keeps navigation off the
       // table entirely.
@@ -229,7 +235,7 @@ export function sanitisePanelHtml(html: string): string {
         'class', 'src', 'alt', 'style',
         'controls', 'poster', 'loop', 'muted', 'playsinline', 'preload',
         'width', 'height', 'allow', 'allowfullscreen', 'referrerpolicy',
-        'type', 'title',
+        'type', 'title', 'data-act', 'data-ref',
       ],
       // Attributes that are not URLs and must not be judged as if they were.
       //
@@ -244,6 +250,7 @@ export function sanitisePanelHtml(html: string): string {
       ADD_URI_SAFE_ATTR: [
         'controls', 'loop', 'muted', 'playsinline', 'preload', 'width',
         'height', 'allow', 'allowfullscreen', 'referrerpolicy', 'type',
+        'data-act', 'data-ref',
       ],
       // http(s) is permitted here and then immediately taken away again:
       // rewriteMedia below turns every remote src into a bridge URL, so nothing
@@ -271,6 +278,14 @@ export function sanitisePanelHtml(html: string): string {
     else el.removeAttribute('style')
   })
   narrowClasses(doc.body)
+  // A button can only send one of the fixed sentences, about a task id or an item ref.
+  doc.body.querySelectorAll('[data-act], [data-ref], button').forEach((el) => {
+    const ok = el.tagName === 'BUTTON' && (ACTS as readonly string[]).includes(el.getAttribute('data-act') ?? '') && REF.test(el.getAttribute('data-ref') ?? '')
+    if (!ok) {
+      el.removeAttribute('data-act')
+      el.removeAttribute('data-ref')
+    }
+  })
   // Order matters: rewriteEmbeds runs before hardenMedia so an iframe that is
   // about to be removed is never dressed up first, and both run after
   // narrowClasses so a dropped element takes its classes with it.

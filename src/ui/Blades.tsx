@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useStore, type Blade } from '../store'
 import { BRIDGE_HTTP_URL } from '../config'
-import { sanitisePanelHtml } from './sanitise'
+import { ACTS, sanitisePanelHtml } from './sanitise'
 import { frameSpan, peaceScroll, pinchCount } from '../lib/hands'
 import * as camera from '../lib/camera'
 import { reportShown } from '../lib/bridge'
@@ -229,6 +229,14 @@ const Body = memo(function Body({ blade }: { blade: Blade }) {
       <div
         className="bl-markup p-body"
         dangerouslySetInnerHTML={{ __html: sanitisePanelHtml(blade.html) }}
+        onClick={(e) => {
+          const b = (e.target as HTMLElement).closest('button[data-act]')
+          if (!b) return
+          const act = b.getAttribute('data-act') as (typeof ACTS)[number]
+          const ref = b.getAttribute('data-ref') ?? ''
+          const said = { show: `Read task ${ref} to me.`, stop: `Stop task ${ref}.`, start: `Start a Claude task for item ${ref}.` }[act]
+          if (said) window.dispatchEvent(new CustomEvent('jarvis-ask', { detail: said }))
+        }}
       />
     )
   }

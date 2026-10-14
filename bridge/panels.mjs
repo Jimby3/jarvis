@@ -18,6 +18,29 @@ const script = (name) => (...args) =>
 const delegate = script('delegate')
 const items = script('items')
 const itemRef = z.string().regex(/^[\w.-]+#\d+$/).describe('The item ref, such as jarvis#12.')
+const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const textOf = (res) => (res.isError ? '' : res.content[0].text)
+
+/** The board blade: tasks that are not finished (and the last 3 that are), then open items. */
+async function boardHtml() {
+  const [tasks, open] = await Promise.all([delegate('list').then(textOf), items('list').then(textOf)])
+  const row = (tag, label, sub, buttons) =>
+    `<div class="hud-row"><span class="hud-tag">${esc(tag)}</span><div class="hud-main"><span class="hud-label">${esc(label)}</span><span class="hud-sub">${esc(sub)}</span></div>${buttons}</div>`
+  const button = (act, ref, label) => `<button class="hud-act" data-act="${act}" data-ref="${esc(ref)}">${label}</button>`
+  // delegate list: "<id>  <state>  <task>[  [step n: ...]]"
+  const all = tasks.split('\n').map((l) => l.match(/^(\S+)  (\S+)  (.*?)(?:  \[(.*)\])?$/)).filter(Boolean)
+  const live = all.filter((m) => m[2] !== 'done' && m[2] !== 'stopped')
+  const shown = [...live, ...all.filter((m) => m[2] === 'done').slice(-3)]
+  const taskRows = shown.map(([, id, state, task, step]) =>
+    row(state, task, step ? `${id} · ${step}` : id, button('show', id, 'Show') + (['running', 'queued'].includes(state) ? button('stop', id, 'Stop') : '')),
+  )
+  // items list: "<repo#n>  <title>  [labels]"
+  const itemRows = open.split('\n').map((l) => l.match(/^(\S+#\d+)  (.*)  \[(.*)\]$/)).filter(Boolean)
+    .map(([, ref, title, labels]) => row(ref.split('#')[0], title, labels ? `${ref} · ${labels}` : ref, button('start', ref, 'Start')))
+  const section = (name, rows) => `<p class="hud-note">${name}</p><div class="hud-rows">${rows.join('') || '<p class="hud-dim">None.</p>'}</div>`
+  return section('Claude tasks', taskRows) + section('Work items', itemRows)
+}
+
 const taskId = z.string().regex(/^[\d-]+$/).describe('The task id.')
 
 /**
@@ -481,6 +504,16 @@ export function displayServer(emit, emitBlade) {
         "List sir's open work items: ref, title, labels. Give a project to see only that project.",
         { project: z.string().optional() },
         (args) => items('list', ...(args.project ? [args.project] : [])),
+      ),
+      tool('items_show', 'Read one work item: title, labels, body.', { ref: itemRef }, (args) => items('show', args.ref)),
+      tool(
+        'board',
+        "Show sir's board: open Claude tasks and open work items, with tap buttons. Use it when he asks what is going on, what runs, or what is on his list.",
+        {},
+        async () => {
+          const shown = await emitBlade({ id: 'board', title: 'BOARD', kind: 'markup', html: await boardHtml(), size: 'wide', hold: 'sticky' })
+          return { content: [{ type: 'text', text: shown }] }
+        },
       ),
       tool(
         'items_close',

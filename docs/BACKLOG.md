@@ -56,7 +56,7 @@ ran 21 minutes with no progress shown. A crash still reads "done"; a reboot leav
 19. Attach recent conversation turns and earlier results for the same folder.
 20. Daily session start: summary of running tasks, open questions, yesterday's results
     (today only waiting questions are injected, `bridge/server.mjs:878`).
-21. Task board blade: running tasks, folder, elapsed, current step; show, answer, stop.
+21. [done, `board` tool] Task board blade: running tasks, folder, elapsed, current step; show, answer, stop.
 
 **Later**
 22. Notify through the Hermes gateway when the HUD is closed.

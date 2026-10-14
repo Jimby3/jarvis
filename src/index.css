@@ -557,6 +557,21 @@ kbd {
   padding-top: 3px;
 }
 
+.hud-act {
+  flex: 0 0 auto;
+  align-self: center;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #e8f8ff;
+  background: transparent;
+  border: 1px solid rgba(120, 220, 255, 0.35);
+  border-radius: 3px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+
 /* media ------------------------------------------------------------------- */
 
 .hud-img {

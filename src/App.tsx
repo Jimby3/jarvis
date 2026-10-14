@@ -150,6 +150,7 @@ export default function App() {
 
   // -- one turn -------------------------------------------------------------
 
+  const tapAsk = useRef((_said: string) => {})
   const respond = async (said: string): Promise<void> => {
     const busy = ['thinking', 'tooling', 'speaking'].includes(store.getState().phase)
     if (busy) answered('interrupt', unanswered.current ? 'continuation' : 'new question')
@@ -676,6 +677,18 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
+
+  // A tap on a blade button (Blades.tsx) is a typed question. The ref keeps this render's handlers.
+  tapAsk.current = (said: string) => {
+    onSpeechStart('typed')
+    void respond(said)
+  }
+  useEffect(() => {
+    const onAsk = (e: Event) => tapAsk.current((e as CustomEvent<string>).detail)
+    window.addEventListener('jarvis-ask', onAsk)
+    return () => window.removeEventListener('jarvis-ask', onAsk)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // -- level pump + keys ----------------------------------------------------
 
