@@ -652,9 +652,18 @@ export function createSpeaker(): Speaker {
       // paused element never fires `ended`. Without this the promise never
       // settles and every await behind it hangs for the life of the page.
       // A natural end fires `pause` before `ended`.
+      let resumes = 0
       audio.onpause = () => {
-        if (!done) answered(audio.ended ? 'audio-end' : 'audio-pause', audio.ended ? undefined : cancelled ? 'cancel' : 'system')
-        finish()
+        if (done) return
+        if (audio.ended || cancelled) {
+          answered(audio.ended ? 'audio-end' : 'audio-pause', audio.ended ? undefined : 'cancel')
+          finish()
+          return
+        }
+        // The phone paused it (audio route or focus change): resume, give up only if refused.
+        answered('audio-pause', 'system')
+        if (++resumes > 3) return finish()
+        audio.play().catch(() => finish())
       }
       void audio.play().catch((err) => {
         diag.failures++
