@@ -421,6 +421,8 @@ export default function App() {
   }
 
   const onPartial = (text: string) => {
+    // Live text is for his turn only. A late result while Jarvis answers stuck over the log (2026-10-14).
+    if (store.getState().phase !== 'listening') return
     store.getState().setCaption(text)
   }
 
