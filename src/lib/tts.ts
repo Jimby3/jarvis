@@ -339,6 +339,7 @@ export function createSpeaker(): Speaker {
   let pushed = false
 
   let currentAudio: HTMLAudioElement | null = null
+  let currentSource: AudioBufferSourceNode | null = null
   let nativeInFlight = false
   let drained: Array<() => void> = []
 
@@ -671,11 +672,32 @@ export function createSpeaker(): Speaker {
         if (++resumes > 3) return finish()
         audio.play().catch(() => finish())
       }
-      void audio.play().catch((err) => {
+      void audio.play().catch(async (err) => {
         diag.failures++
         diag.lastError = String((err as Error)?.name ?? 'play-rejected')
         report(`speech did not play: ${diag.lastError}`)
         answered('audio-error', diag.lastError)
+        // Autoplay refused. The shared context was unlocked at power-on and needs no new gesture.
+        if (diag.lastError === 'NotAllowedError' && ctx?.state === 'running' && !cancelled) {
+          try {
+            const buf = await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer())
+            if (cancelled) return finish()
+            const src = ctx.createBufferSource()
+            src.buffer = buf
+            src.connect(ctx.destination)
+            src.onended = () => {
+              if (currentSource === src) currentSource = null
+              if (!done) answered('audio-end')
+              finish()
+            }
+            currentSource = src
+            answered('audio', `(context) ${text.slice(0, 30)}`)
+            src.start()
+            return
+          } catch {
+            /* fall through: the sentence is lost */
+          }
+        }
         finish()
       })
     })
@@ -762,6 +784,8 @@ export function createSpeaker(): Speaker {
         currentAudio.pause()
         currentAudio = null
       }
+      currentSource?.stop()
+      currentSource = null
       outLevel = 0
       settleDrained()
     },
