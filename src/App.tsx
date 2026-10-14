@@ -152,7 +152,7 @@ export default function App() {
 
   const respond = async (said: string): Promise<void> => {
     const busy = ['thinking', 'tooling', 'speaking'].includes(store.getState().phase)
-    if (busy) answered('interrupt', 'new question')
+    if (busy) answered('interrupt', unanswered.current ? 'continuation' : 'new question')
     const mine = ++turn.current
     const stale = () => mine !== turn.current
     // He kept talking after a pause: this is the rest of the question, not a new one.
@@ -399,7 +399,8 @@ export default function App() {
       listen(AWAIT_SPEECH_MS)
       return
     }
-    if (busy && !ADDRESSED.test(text)) {
+    // Before his answer starts, speech is the rest of the open question (respond joins them).
+    if (busy && !ADDRESSED.test(text) && !unanswered.current) {
       report(`dropped: room speech while he talks: "${said.slice(0, 60)}"`)
       heard('drop', 'room speech while he talks')
       return

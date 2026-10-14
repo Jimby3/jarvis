@@ -440,12 +440,20 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
    */
   const assemble = makeAssembler({
     emit: (text) => {
+      diag.holding = ''
+      if (h.mode() === 'wake') {
+        if (!WAKE.test(text) || Date.now() - lastWake < WAKE_DEBOUNCE) return drop(`heard "${text.slice(-40)}" — not his name`)
+        lastWake = Date.now()
+        diag.wakes++
+      }
       diag.dropped = ''
       diag.accepted++
-      diag.holding = ''
-      h.onUtterance(text)
+      if (h.mode() === 'wake') h.onWake(afterWake(text))
+      else h.onUtterance(text)
     },
-    partial: (text) => h.onPartial(text),
+    partial: (text) => {
+      if (h.mode() !== 'wake') h.onPartial(text)
+    },
   })
 
   /**
@@ -497,16 +505,10 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       diag.heard = said
       diag.heardAt = Date.now()
 
-      if (mode === 'wake') {
-        if (WAKE.test(said) && Date.now() - lastWake > WAKE_DEBOUNCE) {
-          lastWake = Date.now()
-          diag.wakes++
-          diag.dropped = ''
-          diag.accepted++
-          h.onWake(afterWake(said))
-        } else {
-          drop(`heard "${said.slice(-40)}" — not his name`)
-        }
+      // His name opens a thought; the assembler waits for the rest of it,
+      // so a pause after "Jarvis, what is the" does not send half a question.
+      if (mode === 'wake' && !WAKE.test(said) && !assemble.held()) {
+        drop(`heard "${said.slice(-40)}" — not his name`)
         return
       }
 
@@ -542,9 +544,6 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       diag.sessions++
       if (mode === 'deaf') return
       heard('vad-start', mode)
-      // Standing down mid-thought throws the thought away with it. Otherwise
-      // held text would surface as the opening of the *next* conversation.
-      if (mode === 'wake') assemble.cancel()
       // The barge-in. In guard mode the user has started talking over him, and
       // because the guard threshold is high this is a real interruption rather
       // than leaked playback — so cut him off now, do not wait for the words.
@@ -585,6 +584,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
   // Raise the trigger bar exactly while he speaks. The mode is polled rather
   // than pushed because nothing in the app pushes phase changes here, and a
   // 200ms lag on the echo gate is imperceptible.
+  let lastMode = ''
   const guardPoll = setInterval(() => {
     const mode = h.mode()
     vad?.setGuard(mode === 'guard')
@@ -592,7 +592,8 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
     // to the wake word. Anything half-said belonged to a conversation that is
     // over, and letting the hold expire later would open the next one with a
     // fragment of the last.
-    if ((mode === 'wake' || mode === 'deaf') && assemble.held()) assemble.cancel()
+    if ((mode === 'wake' || mode === 'deaf') && mode !== lastMode) assemble.cancel()
+    lastMode = mode
   }, 200)
 
   return {

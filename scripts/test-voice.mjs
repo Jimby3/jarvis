@@ -18,7 +18,9 @@ const SCENE = [
   'Jarvis, what is two plus two?',
   30, // his answer, then the follow-up window is open
   'What is the capital of', 1.3, 'France?', // a pause after "of" must not split the question
-  20,
+  45, // past the follow-up window: back to the wake word
+  'Jarvis, what is the tallest', 1.3, 'mountain on Mars?', // the wake fires on the first half: still one question
+  25,
   'Tell me about the moon in three sentences.',
   6,
   "She's being crazy today, honestly.", // room speech while he talks: dropped
@@ -26,7 +28,7 @@ const SCENE = [
   'Stop.', // stops him, asks nothing
   30,
 ]
-const EXPECT = [/(two|2) plus (two|2)/i, /capital of france/i, /moon/i]
+const EXPECT = [/(two|2) plus (two|2)/i, /capital of france/i, /tallest mountain on mars/i, /moon/i]
 
 mkdirSync(dir, { recursive: true })
 const parts = []
@@ -101,7 +103,7 @@ try {
   EXPECT.forEach((re, i) => check(re.test(asks[i] ?? ''), `question ${i + 1} ${re} <- ${JSON.stringify(asks[i])}`))
   check(await ev(`matchMedia('(pointer: coarse)').matches`), 'runs as a phone (coarse pointer)')
   check(turns.some((e) => e.ev === 'drop' && /room speech/.test(e.text)), 'room speech dropped')
-  const cuts = turns.filter((e) => e.ev === 'interrupt').map((e) => e.text)
+  const cuts = turns.filter((e) => e.ev === 'interrupt' && e.text !== 'continuation').map((e) => e.text)
   check(cuts.length === 1 && cuts[0] === 'stop word', `one interrupt, by "Stop" (got ${JSON.stringify(cuts)})`)
   for (const id of new Set(turns.filter((e) => e.ev === 'ask').map((e) => e.id))) {
     const at = (name) => turns.find((e) => e.id === id && e.ev === name)?.at
