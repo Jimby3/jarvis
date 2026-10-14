@@ -599,6 +599,12 @@ export default function App() {
         // The tool sound and the working music reach a phone's own microphone
         // and read as a barge-in. Loudness alone stops him only mid-sentence.
         const s = store.getState()
+        // Talking in the listen window: do not stand down before the words arrive.
+        if (s.phase === 'listening' && idleTimer.current) {
+          clearIdle()
+          idleTimer.current = setTimeout(goDormant, AWAIT_SPEECH_MS)
+          return
+        }
         if (s.phase !== 'speaking' || s.activeTool) return
         // A phone's speaker sits beside its microphone, so his own voice reads
         // as a barge-in and cuts him off. On a phone a press on the circle stops him.

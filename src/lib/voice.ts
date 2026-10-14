@@ -43,7 +43,8 @@ export type VoiceHandlers = {
    *  `trailing` is whatever followed it, so "Jarvis, what's the weather" is
    *  one breath rather than two turns. */
   onWake: (trailing: string) => void
-  /** The user has genuinely started talking. This is the barge-in trigger. */
+  /** The user has genuinely started talking. This is the barge-in trigger,
+   *  and in command mode it holds off standby until the words arrive. */
   onSpeechStart: () => void
   /** Live transcript, for the caption under the reactor. */
   onPartial: (text: string) => void
@@ -511,7 +512,8 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
 
       // Not a turn yet — a piece of one. The assembler decides when the thought
       // is finished, reading the words and whether the room is still noisy.
-      assemble.feed(said, vad?.meter().speaking ?? false)
+      // A segment still waiting for the transcriber is more of the same thought.
+      assemble.feed(said, (vad?.meter().speaking ?? false) || pendingAudio.length > 0)
       if (released) assemble.flush()
     } catch (err) {
       diag.restarts++
@@ -554,6 +556,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
         }
         h.onSpeechStart()
       }
+      if (mode === 'command') h.onSpeechStart()
     },
     onEnd: (blob, ms) => {
       heard('vad-end', `${Math.round(ms)} ms`)

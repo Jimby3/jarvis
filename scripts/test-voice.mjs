@@ -16,10 +16,10 @@ const SCENE = [
   25,
   'Jarvis, what is two plus two?',
   30, // his answer, then the follow-up window is open
-  'Add ten and', 1.3, 'three.', // a pause after "and" must not split the question
+  'What is the capital of', 1.3, 'France?', // a pause after "of" must not split the question
   30,
 ]
-const EXPECT = [/(two|2) plus (two|2)/i, /(ten|10) and (three|3)/i]
+const EXPECT = [/(two|2) plus (two|2)/i, /capital of france/i]
 
 mkdirSync(dir, { recursive: true })
 const parts = []
