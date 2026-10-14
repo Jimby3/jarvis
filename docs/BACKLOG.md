@@ -12,7 +12,7 @@ Written 2026-10-14 from the code and the task results in ~/.hermes/jarvis/tasks/
    log line today, so the interrupts at 23:18:13 and 23:19:17 on 2026-10-13 have no known cause.
 3. **Done (`99b7d9a`, `scripts/test-hold.mjs`).** **Repeatable voice test.** Task 1013-230336 fed clips to headless Chromium as a fake mic.
    Keep that as a script: fixed clips → expected transcript, turn breaks, no false interrupts.
-4. **One phone front end.** `jarvis-hud` and `jarvis-web` overlap. The HUD only calls
+4. [done 2026-10-14: jarvis-web cut to /stt] **One phone front end.** `jarvis-hud` and `jarvis-web` overlap. The HUD only calls
    jarvis-web `/stt`; `/talk` saw no requests (task 1013-225659). Merge them, or cut
    jarvis-web down to STT only.
 
