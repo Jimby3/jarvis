@@ -4,18 +4,20 @@ import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { probeUrl } from './page.mjs'
 
-/** Run scripts/delegate and hand its output back as a tool result. */
-const DELEGATE = fileURLToPath(new URL('../scripts/delegate', import.meta.url))
-const delegate = (...args) =>
+/** Run scripts/delegate or scripts/items and hand its output back as a tool result. */
+const script = (name) => (...args) =>
   new Promise((resolve) =>
-    execFile(DELEGATE, args, (err, out, errText) =>
+    execFile(fileURLToPath(new URL(`../scripts/${name}`, import.meta.url)), args, (err, out, errText) =>
       resolve(
         err
           ? refuse((errText || err.message).trim())
-          : { content: [{ type: 'text', text: out.trim() || 'No tasks.' }] },
+          : { content: [{ type: 'text', text: out.trim() || 'None.' }] },
       ),
     ),
   )
+const delegate = script('delegate')
+const items = script('items')
+const itemRef = z.string().regex(/^[\w.-]+#\d+$/).describe('The item ref, such as jarvis#12.')
 const taskId = z.string().regex(/^[\d-]+$/).describe('The task id.')
 
 /**
@@ -462,6 +464,35 @@ export function displayServer(emit, emitBlade) {
         "Resume a Claude Code task that asked a question, with sir's answer.",
         { id: taskId, answer: z.string().describe("Sir's answer, in full.") },
         (args) => delegate('answer', args.id, args.answer),
+      ),
+
+      tool(
+        'items_add',
+        "Add one work item to sir's list (a GitHub issue). When he rambles about several things, split it into one item per thing and call this once for each. Returns the ref.",
+        {
+          project: z.string().describe('The project sir names, exactly. If he names none, choose per item: jarvis, tandem, lawn, trips, discord-hub, fitness, finance, or personal for anything else.'),
+          title: z.string().describe('A short title, in sir\'s words.'),
+          body: z.string().optional().describe('Detail he gave, if any.'),
+        },
+        (args) => items('add', args.project, args.title, ...(args.body ? [args.body] : [])),
+      ),
+      tool(
+        'items_list',
+        "List sir's open work items: ref, title, labels. Give a project to see only that project.",
+        { project: z.string().optional() },
+        (args) => items('list', ...(args.project ? [args.project] : [])),
+      ),
+      tool(
+        'items_close',
+        'Close a work item when sir says it is done or no longer wanted.',
+        { ref: itemRef, comment: z.string().optional() },
+        (args) => items('close', args.ref, ...(args.comment ? [args.comment] : [])),
+      ),
+      tool(
+        'items_auto',
+        'Label a work item "auto": Jarvis may start a Claude Code task for it on his own. Use it only when sir asks.',
+        { ref: itemRef },
+        (args) => items('auto', args.ref),
       ),
 
       tool(

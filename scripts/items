@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Jimmy's work items, as GitHub issues in each project's repo.
+#   items add <project> <title> [body]   open an issue, print its ref (jarvis#12)
+#   items list [project]                 open items: ref, title, labels
+#   items close <ref> [comment]          close an item
+#   items auto <ref>                     label it "auto": Jarvis may start a Claude task for it
+# A project with no repo of its own goes to wsl-workspace with a "project:<name>" label.
+set -euo pipefail
+OWNER=Jimby3
+DEFAULT=wsl-workspace
+
+# repo <project>: the repo for a project name.
+repo() {
+  case "${1,,}" in
+    jarvis|hud) echo jarvis ;;
+    tandem) echo tandem ;;
+    scrollkeeper|discord-transcriber|transcriber) echo Scrollkeeper ;;
+    *) echo "$DEFAULT" ;;
+  esac
+}
+
+# ref <repo#n> -> "repo n"; a bare number means the default repo.
+split() {
+  case "$1" in *'#'*) echo "${1%%#*} ${1##*#}" ;; *) echo "$DEFAULT $1" ;; esac
+}
+
+case "${1:-}" in
+  add)
+    project=${2,,}; r=$(repo "$project"); labels=()
+    if [ "$r" = "$DEFAULT" ]; then
+      gh label create "project:$project" -R "$OWNER/$r" --color c5def5 --force > /dev/null
+      labels=(--label "project:$project")
+    fi
+    url=$(gh issue create -R "$OWNER/$r" --title "$3" --body "${4:-Added by Jarvis.}" "${labels[@]}")
+    echo "$r#${url##*/}"
+    ;;
+  list)
+    repos=(jarvis tandem Scrollkeeper "$DEFAULT"); filter=()
+    if [ -n "${2:-}" ]; then
+      repos=("$(repo "$2")")
+      [ "${repos[0]}" = "$DEFAULT" ] && filter=(--label "project:${2,,}")
+    fi
+    for r in "${repos[@]}"; do
+      gh issue list -R "$OWNER/$r" --state open --limit 50 "${filter[@]}" \
+        --json number,title,labels --jq ".[] | \"$r#\(.number)  \(.title)  [\(.labels | map(.name) | join(\", \"))]\""
+    done
+    ;;
+  close)
+    read -r r n <<<"$(split "$2")"
+    gh issue close "$n" -R "$OWNER/$r" ${3:+--comment "$3"} > /dev/null
+    echo "closed $r#$n"
+    ;;
+  auto)
+    read -r r n <<<"$(split "$2")"
+    gh label create auto -R "$OWNER/$r" --color 0e8a16 --description "Jarvis may start a Claude task for it" --force > /dev/null
+    gh issue edit "$n" -R "$OWNER/$r" --add-label auto > /dev/null
+    echo "labelled $r#$n auto"
+    ;;
+  *)
+    sed -n 2,7p "$0" >&2; exit 1 ;;
+esac
