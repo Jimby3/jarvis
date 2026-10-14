@@ -1,9 +1,11 @@
-// Checks the Claude Code approval hook (bridge/approvals.mjs) against a running bridge.
+// Checks the Claude Code approval hook (bridge/approvals.mjs) against a test bridge.
+// Not the live one: with sir's page open, its cards would show on his HUD.
+//   JARVIS_BRIDGE_PORT=8797 JARVIS_MCP_PORT=8798 node bridge/server.mjs &
 //   node scripts/test-approvals.mjs [bridgePort] [mcpPort]
 import WebSocket from 'ws'
 import { appendFileSync, writeFileSync } from 'node:fs'
 
-const [port = '8787', mcp = '8788'] = process.argv.slice(2)
+const [port = '8797', mcp = '8798'] = process.argv.slice(2)
 const HOOK = `http://127.0.0.1:${mcp}/hook/permission`
 const input = {
   session_id: 'test',

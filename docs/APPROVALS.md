@@ -51,10 +51,11 @@ Add this block to `~/.claude/settings.json`:
 ## Check
 
 ```
-node scripts/test-approvals.mjs [bridgePort] [mcpPort]
+JARVIS_BRIDGE_PORT=8797 JARVIS_MCP_PORT=8798 node bridge/server.mjs &
+node scripts/test-approvals.mjs
 ```
 
-The script needs a running bridge. It acts as a page and checks nine cases.
+Use a test bridge, not the live one. With a page open on the live HUD, the test cards show on that page. The script acts as a page and checks nine cases.
 
 ## Limits
 
