@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const HOME = homedir()
 const ROOT = process.env.DELEGATE_ROOT ?? join(HOME, '.hermes/jarvis/tasks')
@@ -57,7 +57,27 @@ for (const t of tasks) {
   console.log(`reported ${repo}#${n}: ${note.split('\n')[0]}`)
 }
 
-// 2. One auto task at a time.
+// 2. Remove a worktree once nothing in it needs keeping: no commit, or its PR merged or closed.
+// A local-only commit (no GitHub remote) stays. Without --force, git keeps a tree with uncommitted work.
+for (const t of tasks) {
+  const tree = read(t.dir, 'dir')
+  if (!existsSync(join(t.dir, 'reported')) || existsSync(join(t.dir, 'cleaned')) || !existsSync(tree)) continue
+  const meta = JSON.parse(read(t.dir, 'auto.json'))
+  const ahead = Number(git(tree, 'rev-list', '--count', `${meta.base}..HEAD`))
+  const pr = ahead && meta.remote ? JSON.parse(gh('pr', 'list', '-R', `${OWNER}/${meta.repo}`, '--head', meta.branch, '--state', 'all', '--json', 'state'))[0]?.state : ''
+  if (ahead && !['MERGED', 'CLOSED'].includes(pr)) continue
+  const checkout = dirname(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+  try {
+    git(checkout, 'worktree', 'remove', tree)
+    git(checkout, 'branch', '-D', meta.branch)
+    writeFileSync(join(t.dir, 'cleaned'), `${pr || 'no commit'}\n`)
+    console.log(`removed worktree ${tree}`)
+  } catch (err) {
+    console.log(`kept worktree ${tree}: ${String(err.stderr ?? err).trim().split('\n')[0]}`)
+  }
+}
+
+// 3. One auto task at a time.
 if (tasks.some((t) => ['running', 'queued', 'question'].includes(state(t.id)) && !existsSync(join(t.dir, 'reported')))) process.exit(0)
 const tried = new Set(tasks.map((t) => read(t.dir, 'issue')))
 const next = Object.keys(CHECKOUT)
@@ -69,7 +89,7 @@ const next = Object.keys(CHECKOUT)
   .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
 if (!next) process.exit(0)
 
-// 3. A worktree on branch task-<n>, then the task.
+// 4. A worktree on branch task-<n>, then the task.
 const project = next.labels.map((l) => l.name).find((l) => l.startsWith('project:'))?.slice(8)
 const checkout = join(HOME, (next.repo === 'wsl-workspace' && LOCAL[project]) || CHECKOUT[next.repo])
 const remote = git(checkout, 'remote', '-v').split('\n').find((l) => l.includes(`github.com`) && l.includes(`${OWNER}/`) && l.endsWith('(push)'))?.split('\t')[0] ?? ''
