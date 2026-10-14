@@ -643,6 +643,8 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   let lastWake = 0
   let lastAlive = Date.now()
   let silenceTimer: ReturnType<typeof setTimeout> | null = null
+  let lastText = ''
+  let lastAt = 0
 
   /** Same assembly rules as the premium path — a pause is not a full stop. */
   const assemble = makeAssembler({
@@ -681,6 +683,13 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
       drop('echo of his own voice')
       return
     }
+    // Chrome on Android can deliver the same final result twice (seen 2026-10-14, 1.7 s apart).
+    if (text === lastText && Date.now() - lastAt < 5000) {
+      drop('repeat of the last result')
+      return
+    }
+    lastText = text
+    lastAt = Date.now()
     heard('stt', text)
     diag.heard = text
     diag.heardAt = Date.now()

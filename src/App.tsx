@@ -357,6 +357,7 @@ export default function App() {
   }
 
   /** Hold the circle to talk: he listens from the press and answers on release. */
+  const holding = useRef(false)
   const holdStart = () => {
     const s = store.getState()
     report(`hold in phase ${s.phase}, mic ${s.micPhone ? 'phone' : 'server'}, hands-free ${s.handsFree}`)
@@ -364,12 +365,17 @@ export default function App() {
     if (s.phase !== 'dormant') onSpeechStart('hold') // stops an answer in flight
     listen(AWAIT_SPEECH_MS)
     clearIdle() // no standby while the finger is down
+    holding.current = true
     voice.current?.hold(true)
   }
   const holdEnd = () => {
     if (store.getState().phase !== 'listening') return
+    // Pointer up and pointer leave both fire on one release.
+    if (!holding.current) return
+    holding.current = false
     heard('hold-end')
     voice.current?.hold(false)
+    clearIdle()
     idleTimer.current = setTimeout(goDormant, AWAIT_SPEECH_MS)
   }
 
