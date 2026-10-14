@@ -56,8 +56,9 @@ Built from Jimmy's answers to the RATS comparison. Decisions are in `docs/BACKLO
   labelled `auto` becomes a task in a worktree under `~/.hermes/jarvis/worktrees`, branch
   `task-<repo>-<n>` cut from the remote base. When it ends: push + PR that closes the issue.
   Repos with no GitHub remote (discord-hub, jarvis-web, local tandem) get a comment only.
-- Not built: review step, self-check, multi-step plans, Sonnet. Worktrees are not removed
-  after merge yet.
+- Not built: review step, self-check, multi-step plans, Sonnet. A worktree is removed once its
+  PR is merged or closed, or when the task made no commit.
+- Heartbeat checks: `node scripts/test-bridge.mjs` (pong) and `node scripts/test-heartbeat.mjs`.
 
 ## Findings
 - Speech end to ask: 2.6–3.5 s. Silero waits 900 ms, then Whisper `small.en` int8 takes about
@@ -76,7 +77,8 @@ Built from Jimmy's answers to the RATS comparison. Decisions are in `docs/BACKLO
 - Read `turns.jsonl` and any feedback note after he uses it.
 
 ## Next
-1. **Item 4, decide:** `jarvis-web` overlaps the HUD. The HUD uses only its `/stt`.
+1. **Item 4 done:** `jarvis-web` serves only `/stt`. Jimmy must run
+   `sudo tailscale serve --https=8443 off`.
 2. **Phase 2, orchestrator** (docs/BACKLOG.md 11–26), after the phone results.
 3. **Faster STT** if speech end to ask still feels slow: a smaller model, or a GPU.
 
