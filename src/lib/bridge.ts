@@ -216,6 +216,29 @@ document.addEventListener('visibilitychange', redial)
 window.addEventListener('online', redial)
 
 /**
+ * A phone that slept or changed network can keep a socket that says OPEN but
+ * carries nothing, and then every question vanishes. So ask the bridge for a
+ * pong now and then, and on return to view; no reply in 5 s drops the socket.
+ */
+let lastHeard = 0
+function probe() {
+  const ws = socket
+  if (ws?.readyState !== WebSocket.OPEN || document.hidden) return
+  const sent = Date.now()
+  ws.send(JSON.stringify({ type: 'ping' }))
+  setTimeout(() => {
+    if (socket !== ws || lastHeard >= sent || document.hidden) return
+    console.warn('[bridge] no pong in 5 s: dropping a dead socket')
+    socket = null
+    onConnection?.('lost')
+    scheduleReconnect()
+    ws.close()
+  }, 5000)
+}
+setInterval(probe, 20000)
+document.addEventListener('visibilitychange', probe)
+
+/**
  * One message listener per socket, owning everything that isn't part of a
  * turn. It used to live inside warmBridge, bound to that one socket: after any
  * reconnect the SYSTEM rail froze for the life of the page, and every extra
@@ -223,6 +246,7 @@ window.addEventListener('online', redial)
  */
 function dispatch(ws: WebSocket) {
   ws.addEventListener('message', (e: MessageEvent) => {
+    lastHeard = Date.now()
     let msg: Frame
     try {
       msg = JSON.parse(e.data as string)

@@ -883,6 +883,7 @@ wss.on('connection', (socket) => {
         : ''
       brain.ask(taskNote + msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
+    if (msg.type === 'ping') send({ type: 'pong' })
     if (msg.type === 'log') console.log('[page]', String(msg.text).slice(0, 300))
     if (msg.type === 'turn') {
       // One line per timeline event from src/lib/timeline.ts.
