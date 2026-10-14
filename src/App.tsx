@@ -78,8 +78,10 @@ const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}[\\s,.!?]*$`, 'i
 const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}\\b[\\s,.:!?-]*`, 'i')
 /** His name anywhere in the sentence. */
 const ADDRESSED = new RegExp(`\\b${NAME}\\b`, 'i')
-/** Words that stop him mid-answer without asking anything. */
-const HALT = /^(?:stop|wait|cancel|enough|quiet|hold on|shut up|never ?mind|forget it)\b/i
+/** Words that stop him mid-answer without asking anything. At the end too: a
+ *  pause can join "stop" to room speech before it in one utterance. */
+const HALT_WORDS = 'stop|wait|cancel|enough|quiet|hold on|shut up|never ?mind|forget it'
+const HALT = new RegExp(`^(?:${HALT_WORDS})\\b|\\b(?:${HALT_WORDS})[\\s.!?]*$`, 'i')
 
 export default function App() {
   const store = useStore

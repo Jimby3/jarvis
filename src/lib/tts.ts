@@ -327,12 +327,16 @@ type Item = {
   audio?: Promise<string | null> | null
 }
 
+/** A first clause long enough to say on its own: 25+ characters, then , ; : or a dash. */
+const FIRST_CLAUSE = /^([^.!?]{25,}?[,;:—])\s/
+
 export function createSpeaker(): Speaker {
   const queue: Item[] = []
   let buffer = ''
   let cancelled = false
   let outLevel = 0
   let pumping = false
+  let pushed = false
 
   let currentAudio: HTMLAudioElement | null = null
   let nativeInFlight = false
@@ -360,6 +364,8 @@ export function createSpeaker(): Speaker {
     } else {
       queue.push(item)
     }
+    // Mid-sentence, the pump primes only when it moves on: start this one now.
+    if (pumping) prime(queue[0])
     void pump()
   }
 
@@ -681,6 +687,16 @@ export function createSpeaker(): Speaker {
     push(delta) {
       if (cancelled) return
       buffer += delta
+
+      // The answer's first clause goes out alone, so its audio is ready sooner.
+      if (!pushed) {
+        const m = FIRST_CLAUSE.exec(buffer)
+        if (m) {
+          pushed = true
+          enqueue(m[1])
+          buffer = buffer.slice(m[0].length)
+        } else if (SENTENCE_END.test(buffer)) pushed = true
+      }
 
       // Drain every complete sentence sitting in the buffer.
       for (;;) {

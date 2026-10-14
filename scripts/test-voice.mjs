@@ -22,7 +22,7 @@ const SCENE = [
   'Tell me about the moon in three sentences.',
   6,
   "She's being crazy today, honestly.", // room speech while he talks: dropped
-  4,
+  6, // long enough for its transcript to land before "Stop" starts
   'Stop.', // stops him, asks nothing
   30,
 ]
