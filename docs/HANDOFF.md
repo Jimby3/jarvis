@@ -17,7 +17,7 @@ From a Claude Code session on Jimmy's WSL laptop. Continue the work here, on hom
   git repo (`0b7d086`). Both are local only: no remote, never push.
 - Running services (systemd --user): `jarvis-hud` (bridge + built `dist/`, port 8787),
   `jarvis-web` (Faster-Whisper `/stt`, 8790), `hermes-gateway`, and a `kokoro-tts` container
-  (127.0.0.1:8880). Tailscale serve: 443→8787, 8443→8790.
+  (127.0.0.1:8880). Tailscale serve: 443→8787 only.
 - Build only with `npm run build`: a bare `vite build` skips `vendor:vad`.
   Node comes from nvm: `/home/jimby/.nvm/versions/node/v24.14.1/bin`.
 - Restarting `jarvis-hud` resets the brain session and drops the phone's socket. Say so when
@@ -77,8 +77,7 @@ Built from Jimmy's answers to the RATS comparison. Decisions are in `docs/BACKLO
 - Read `turns.jsonl` and any feedback note after he uses it.
 
 ## Next
-1. **Item 4 done:** `jarvis-web` serves only `/stt`. Jimmy must run
-   `sudo tailscale serve --https=8443 off`.
+1. **Item 4 done:** `jarvis-web` serves only `/stt`. Port 8443 is off.
 2. **Phase 2, orchestrator** (docs/BACKLOG.md 11–26), after the phone results.
 3. **Faster STT** if speech end to ask still feels slow: a smaller model, or a GPU.
 
