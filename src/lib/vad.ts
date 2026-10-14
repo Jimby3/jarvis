@@ -120,6 +120,7 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
   let speechStartedAt = 0
   let echo = false // started while he spoke and too quiet to be the user
   let heldFrames: Float32Array[] | null = null // hold to talk: every frame since the press
+  let recent: Float32Array[] = [] // the last PRE_ROLL_MS of frames, so a press keeps the word that started it
   let cutting = false // MAX_MS reached; waiting for the forced end
   let raf = 0
 
@@ -185,8 +186,10 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
         finish(audio)
       },
       onFrameProcessed: (_probs, frame) => {
-        if (heldFrames) heldFrames.push(frame.slice())
-        else if (speaking && !cutting && performance.now() - speechStartedAt >= MAX_MS) {
+        if (heldFrames) return void heldFrames.push(frame.slice())
+        recent.push(frame.slice())
+        if (recent.length * frame.length > (PRE_ROLL_MS * 16000) / 1000) recent.shift()
+        if (speaking && !cutting && performance.now() - speechStartedAt >= MAX_MS) {
           cutting = true
           void vad.pause().then(() => {
             cutting = false
@@ -241,7 +244,8 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
     hold: (on) => {
       held = on
       if (on) {
-        heldFrames = []
+        heldFrames = recent
+        recent = []
         if (!speaking) speechStartedAt = performance.now()
         speaking = true
         echo = false
