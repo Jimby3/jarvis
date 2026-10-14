@@ -1,5 +1,5 @@
 import { MicVAD, utils } from '@ricky0123/vad-web'
-import { getMic } from './audio'
+import { audioCtx, getMic } from './audio'
 
 /**
  * Voice-activity detection and segment capture.
@@ -100,10 +100,7 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
     return dead
   }
 
-  const ctx = new AudioContext()
-  // Some browsers start an AudioContext suspended even after a gesture; resume
-  // is a no-op when it is already running.
-  void ctx.resume()
+  const ctx = audioCtx()
   const source = ctx.createMediaStreamSource(stream)
   const analyser = ctx.createAnalyser()
   analyser.fftSize = 1024
@@ -202,7 +199,6 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
   } catch (err) {
     console.error('[vad] Silero failed to load: ' + String((err as Error)?.stack ?? err))
     source.disconnect()
-    void ctx.close()
     h.onError('Voice detection failed to load — voice input is unavailable.')
     return dead
   }
@@ -234,7 +230,6 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
       void vad.destroy()
       try {
         source.disconnect()
-        void ctx.close()
       } catch {
         /* noop */
       }

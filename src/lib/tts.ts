@@ -10,6 +10,7 @@ import * as kokoro from './kokoro'
 import { caps } from './capabilities'
 import { report } from './bridge'
 import { answered } from './timeline'
+import { audioCtx } from './audio'
 
 /**
  * Speech output.
@@ -279,21 +280,10 @@ if (typeof speechSynthesis !== 'undefined') {
 // Shared output analyser
 // ---------------------------------------------------------------------------
 
-/**
- * One AudioContext for every sentence ever spoken.
- *
- * Blink caps a document at roughly six concurrent hardware contexts. Building
- * one per sentence and never closing it meant the visualiser died partway
- * through the first long answer, silently, because the constructor throw was
- * caught and ignored.
- */
-let outCtx: AudioContext | null = null
-
+/** The page's shared context (audio.ts), or null where Web Audio is missing. */
 function outputContext(): AudioContext | null {
   try {
-    if (!outCtx) outCtx = new AudioContext()
-    if (outCtx.state === 'suspended') void outCtx.resume()
-    return outCtx
+    return audioCtx()
   } catch {
     return null
   }

@@ -13,6 +13,8 @@
  * this file is only the fallback for when that file isn't there.
  */
 
+import { audioCtx } from './audio'
+
 type Cue = 'boot' | 'wake' | 'listen' | 'tool' | 'done' | 'error'
 
 let ctx: AudioContext | null = null
@@ -28,7 +30,7 @@ const DUCK = 0.45
 
 function audio(): AudioContext {
   if (!ctx) {
-    ctx = new AudioContext()
+    ctx = audioCtx()
     master = ctx.createGain()
     master.gain.value = volume
     master.connect(ctx.destination)

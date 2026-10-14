@@ -1,4 +1,4 @@
-import { getMic } from './audio'
+import { audioCtx, getMic } from './audio'
 
 /**
  * Clap to wake him up.
@@ -69,8 +69,7 @@ export async function listenForClap(onClap: () => void): Promise<ClapListener> {
     return { stop: () => {} }
   }
 
-  const ctx = new AudioContext()
-  void ctx.resume()
+  const ctx = audioCtx()
   const source = ctx.createMediaStreamSource(stream)
   const analyser = ctx.createAnalyser()
   // Small window: we are looking for an attack, and a long FFT smears exactly
@@ -158,7 +157,6 @@ export async function listenForClap(onClap: () => void): Promise<ClapListener> {
         // The shared microphone stream is NOT stopped here. It belongs to
         // audio.ts and the voice loop takes it over the moment JARVIS boots;
         // stopping it would take the assistant's hearing with it.
-        void ctx.close()
       } catch {
         /* already gone */
       }
