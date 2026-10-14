@@ -11,7 +11,7 @@
 
 
 import { WebSocketServer } from 'ws'
-import { displayServer } from './panels.mjs'
+import { act, asksPlan, boardBlade, displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { createBrain } from './brain.mjs'
 import { createApprovals } from './approvals.mjs'
@@ -797,7 +797,7 @@ function briefBlade() {
   }
 }
 
-const TASK_DIR = join(homedir(), '.hermes/jarvis/tasks')
+const TASK_DIR = process.env.DELEGATE_ROOT ?? join(homedir(), '.hermes/jarvis/tasks')
 const FEEDBACK_FILE = join(homedir(), '.hermes/jarvis/feedback.jsonl')
 const TURNS_FILE = join(homedir(), '.hermes/jarvis/turns.jsonl')
 // Stopped tasks that were shown already, as id:stop time.
@@ -856,16 +856,21 @@ function daySummary() {
 function taskBlades(all) {
   // Model text goes in as text, never as markup.
   const text = (s) =>
-    s.slice(0, 600).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]).replace(/\n/g, '<br>')
+    s.slice(0, 1500).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]).replace(/\n/g, '<br>')
   return stoppedTasks()
     .filter((t) => !told.has(t.key) || (all && t.question))
     .map((t) => {
       told.add(t.key)
+      const button = (name, label) => `<button class="hud-act" data-act="${name}" data-ref="${t.id}">${label}</button>`
+      // Approve answers the task at once. Done only closes the blade.
+      const buttons = t.question
+        ? (asksPlan(t.id) ? button('approve', 'Approve plan') : '') + button('show', 'Read it to me')
+        : button('done', 'Done')
       return {
         id: `task-${t.id}`,
         title: t.question ? `Question from task ${t.id}` : `Task ${t.id} ${t.state}`,
         kind: 'markup',
-        html: `<p>${text(t.task)}</p><p>${text(t.question || t.result)}</p>`,
+        html: `<p>${text(t.task)}</p><p>${text(t.question || t.result)}</p><div class="hud-row">${buttons}</div>`,
         size: 'compact',
         hold: 'turn',
       }
@@ -956,6 +961,14 @@ wss.on('connection', (socket) => {
       drawn.delete(msg.id)
     }
     if (msg.type === 'approve' && !approvals.answer(msg.id, msg.choice)) brain.approve(msg.choice)
+    if (msg.type === 'act' && typeof msg.act === 'string' && typeof msg.ref === 'string') {
+      // A blade button that runs without the brain. A board redraws with the change.
+      void act(msg.act, msg.ref).then(async (res) => {
+        console.log(`[jarvis] blade ${msg.act} ${msg.ref}: ${res.text}`)
+        send({ type: 'acted', id: msg.id, ...res })
+        if (res.ok && msg.blade === 'board') send({ type: 'blade', blade: await boardBlade() })
+      })
+    }
   })
 
   socket.on('close', () => {

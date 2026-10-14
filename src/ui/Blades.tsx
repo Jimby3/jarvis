@@ -5,7 +5,7 @@ import { BRIDGE_HTTP_URL } from '../config'
 import { ACTS, sanitisePanelHtml } from './sanitise'
 import { frameSpan, peaceScroll, pinchCount } from '../lib/hands'
 import * as camera from '../lib/camera'
-import { reportShown } from '../lib/bridge'
+import { act, report, reportShown } from '../lib/bridge'
 
 /**
  * The blades.
@@ -231,11 +231,7 @@ const Body = memo(function Body({ blade }: { blade: Blade }) {
         dangerouslySetInnerHTML={{ __html: sanitisePanelHtml(blade.html) }}
         onClick={(e) => {
           const b = (e.target as HTMLElement).closest('button[data-act]')
-          if (!b) return
-          const act = b.getAttribute('data-act') as (typeof ACTS)[number]
-          const ref = b.getAttribute('data-ref') ?? ''
-          const said = { show: `Read task ${ref} to me.`, stop: `Stop task ${ref}.`, start: `Start a Claude task for item ${ref}.` }[act]
-          if (said) window.dispatchEvent(new CustomEvent('jarvis-ask', { detail: said }))
+          if (b instanceof HTMLButtonElement) tap(blade.id, b)
         }}
       />
     )
@@ -243,6 +239,37 @@ const Body = memo(function Body({ blade }: { blade: Blade }) {
 
   return <p className="bl-note">Nothing to show.</p>
 })
+
+/**
+ * A tap on a blade button.
+ *
+ * Show and Start need Jarvis: one reads a task aloud, the other writes a brief.
+ * They go to him as a fixed sentence. Approve, Stop and Done run on the bridge
+ * at once, and the blade changes in place: the board redraws, a task blade
+ * closes. Done on a task blade only closes it.
+ */
+function tap(bladeId: string, b: HTMLButtonElement) {
+  const name = b.getAttribute('data-act') as (typeof ACTS)[number]
+  const ref = b.getAttribute('data-ref') ?? ''
+  const said = { show: `Read task ${ref} to me.`, start: `Start a Claude task for item ${ref}.` }[name as string]
+  if (said) return void window.dispatchEvent(new CustomEvent('jarvis-ask', { detail: said }))
+  const { closeBlade } = useStore.getState()
+  if (name === 'done' && !ref.includes('#')) return closeBlade(bladeId)
+  if (b.disabled) return
+  const label = b.textContent
+  b.disabled = true
+  b.textContent = '…'
+  void act(bladeId, name, ref).then((res) => {
+    if (res.ok && bladeId.startsWith('task-')) return closeBlade(bladeId)
+    // The board redraws on success. A failure stays on the button.
+    b.disabled = false
+    b.textContent = res.ok ? label : 'Failed'
+    if (!res.ok) {
+      b.title = res.text
+      report(`blade ${name} ${ref} failed: ${res.text}`)
+    }
+  })
+}
 
 /* -------------------------------------------------------------------- card */
 
@@ -559,7 +586,7 @@ function Card({
           <span className="bl-title">{blade.title}</span>
           <span className="bl-kind">{blade.kind}</span>
           <span className="bl-acts">
-            {(size || pos.x || pos.y) && !expanded && (
+            {Boolean(size || pos.x || pos.y) && !expanded && (
               <button
                 className="bl-btn"
                 onClick={(e) => {

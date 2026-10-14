@@ -199,8 +199,8 @@ const ALLOWED_CLASSES = new Set([
   'hud-gallery', 'hud-thumb', 'hud-video', 'hud-embed', 'hud-figure', 'hud-act',
 ])
 
-/** Tap actions on a blade button. Blades.tsx turns each into a fixed sentence to Jarvis. */
-export const ACTS = ['show', 'stop', 'start'] as const
+/** Tap actions on a blade button. Blades.tsx runs each one: see `tap` there. */
+export const ACTS = ['show', 'stop', 'start', 'approve', 'done'] as const
 const REF = /^[\w.-]+(#\d+)?$/
 
 function narrowClasses(root: Element) {

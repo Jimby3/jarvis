@@ -140,6 +140,22 @@ export function sendFeedback(text: string, turns: TurnEvent[]): Promise<boolean>
   })
 }
 
+/** A blade button that the bridge runs at once. Resolves with its result. */
+const acting = new Map<string, (r: { ok: boolean; text: string }) => void>()
+let actSeq = 0
+export function act(blade: string, name: string, ref: string): Promise<{ ok: boolean; text: string }> {
+  if (socket?.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, text: 'Not connected.' })
+  const id = `act-${++actSeq}`
+  socket.send(JSON.stringify({ type: 'act', id, blade, act: name, ref }))
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => acting.delete(id) && resolve({ ok: false, text: 'No answer from the bridge.' }), 30000)
+    acting.set(id, (r) => {
+      clearTimeout(timer)
+      resolve(r)
+    })
+  })
+}
+
 /** Tell the bridge what a blade drew, so the tool call can report a broken image. */
 export function reportShown(id: string, images: number, failed: string[]): void {
   if (socket?.readyState === WebSocket.OPEN) {
@@ -291,6 +307,9 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'acted' && msg.id) {
+      acting.get(msg.id)?.({ ok: msg.ok === true, text: msg.text ?? '' })
+      acting.delete(msg.id)
     } else if (msg.type === 'feedback') {
       onFeedback?.(msg.ok === true)
     } else if (msg.type === 'approval' && msg.command) {

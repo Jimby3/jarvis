@@ -1,6 +1,9 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { probeUrl } from './page.mjs'
 
@@ -32,16 +35,44 @@ async function boardHtml() {
   const live = all.filter((m) => m[2] !== 'done' && m[2] !== 'stopped')
   const shown = [...live, ...all.filter((m) => m[2] === 'done').slice(-3)]
   const taskRows = shown.map(([, id, state, task, step]) =>
-    row(state, task, step ? `${id} · ${step}` : id, button('show', id, 'Show') + (['running', 'queued'].includes(state) ? button('stop', id, 'Stop') : '')),
+    row(
+      state,
+      task,
+      step ? `${id} · ${step}` : id,
+      button('show', id, 'Show') +
+        (state === 'question' && asksPlan(id) ? button('approve', id, 'Approve') : '') +
+        (['running', 'queued'].includes(state) ? button('stop', id, 'Stop') : ''),
+    ),
   )
   // items list: "<repo#n>  <title>  [labels]"
   const itemRows = open.split('\n').map((l) => l.match(/^(\S+#\d+)  (.*)  \[(.*)\]$/)).filter(Boolean)
-    .map(([, ref, title, labels]) => row(ref.split('#')[0], title, labels ? `${ref} · ${labels}` : ref, button('start', ref, 'Start')))
+    .map(([, ref, title, labels]) => row(ref.split('#')[0], title, labels ? `${ref} · ${labels}` : ref, button('start', ref, 'Start') + button('done', ref, 'Done')))
   const section = (name, rows) => `<p class="hud-note">${name}</p><div class="hud-rows">${rows.join('') || '<p class="hud-dim">None.</p>'}</div>`
   return section('Claude tasks', taskRows) + section('Work items', itemRows)
 }
 
 const taskId = z.string().regex(/^[\d-]+$/).describe('The task id.')
+
+/** True when the task's question asks sir to approve its plan (see delegate_start). */
+export function asksPlan(id) {
+  try {
+    return /approve\b.*\bplan/i.test(readFileSync(join(process.env.DELEGATE_ROOT ?? join(homedir(), '.hermes/jarvis/tasks'), id, 'question.md'), 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+export const boardBlade = async () => ({ id: 'board', title: 'BOARD', kind: 'markup', html: await boardHtml(), size: 'wide', hold: 'sticky' })
+
+/** A blade button that runs at once, with no turn of the brain: approve a plan, stop a task, close an item. */
+export async function act(name, ref) {
+  const res =
+    name === 'approve' && taskId.safeParse(ref).success ? await delegate('answer', ref, 'Approved. Implement the plan.')
+    : name === 'stop' && taskId.safeParse(ref).success ? await delegate('stop', ref)
+    : name === 'done' && itemRef.safeParse(ref).success ? await items('close', ref, 'Marked done on the HUD.')
+    : refuse(`Not a blade action: ${name} ${ref}.`)
+  return { ok: !res.isError, text: res.content[0].text }
+}
 
 /**
  * The `display` tool — JARVIS's screen.
@@ -520,7 +551,7 @@ export function displayServer(emit, emitBlade) {
         "Show sir's board: open Claude tasks and open work items, with tap buttons. Use it when he asks what is going on, what runs, or what is on his list.",
         {},
         async () => {
-          const shown = await emitBlade({ id: 'board', title: 'BOARD', kind: 'markup', html: await boardHtml(), size: 'wide', hold: 'sticky' })
+          const shown = await emitBlade(await boardBlade())
           return { content: [{ type: 'text', text: shown }] }
         },
       ),

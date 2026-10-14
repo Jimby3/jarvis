@@ -567,17 +567,22 @@ kbd {
 .hud-act {
   flex: 0 0 auto;
   align-self: center;
+  min-height: 36px;
   font: inherit;
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: #e8f8ff;
   background: transparent;
   border: 1px solid rgba(120, 220, 255, 0.35);
   border-radius: 3px;
-  padding: 6px 9px;
+  padding: 8px 14px;
   cursor: pointer;
+  touch-action: manipulation;
 }
+.hud-act:hover { background: rgba(120, 220, 255, 0.14); }
+.hud-act[data-act='approve'] { color: #04101a; background: #ffb347; border-color: #ffb347; }
+.hud-act:disabled { opacity: 0.5; cursor: wait; }
 
 /* media ------------------------------------------------------------------- */
 
@@ -1559,13 +1564,19 @@ kbd {
    the middle of the frame, because the whole point of them is that an article
    needs a readable measure and a picture needs room.
 
-   The stack is centred rather than railed to one side. That does cover the
-   reactor, and it should: when there is something on screen worth reading, the
-   reactor is no longer the subject.
+   The stack fills the screen, with a small margin, down to the message bar.
+   That covers the reactor, and it should: when there is something on screen
+   worth reading, the reactor is no longer the subject. The message bar and the
+   feedback button stay on top (z-index 6, outside .hud).
 */
 .blades-stack {
+  --bl-top: calc(12px + env(safe-area-inset-top));
+  --bl-side: calc(12px + env(safe-area-inset-left) + env(safe-area-inset-right));
+  --bl-bottom: calc(76px + env(safe-area-inset-bottom));
+  --bl-w: calc(100vw - 2 * var(--bl-side));
+  --bl-h: calc(100dvh - var(--bl-top) - var(--bl-bottom));
   position: fixed;
-  inset: 0;
+  inset: var(--bl-top) var(--bl-side) var(--bl-bottom);
   z-index: 6;
   display: grid;
   place-items: center;
@@ -1602,14 +1613,11 @@ kbd {
     0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent) inset;
 }
 
-/* Sizes are about how the content is meant to be consumed.
-   `tall` is a reading measure — roughly 60 characters at the body size in
-   page.mjs, which is the width prose is actually legible at. */
-.bl-compact { width: min(90vw, 440px);  height: min(58vh, 380px) }
-.bl-tall    { width: min(92vw, 560px);  height: min(82vh, 900px) }
-.bl-wide    { width: min(88vw, 1080px); height: min(72vh, 720px) }
-.bl-full    { width: 92vw;              height: 88vh }
-.bl-expanded { width: 94vw; height: 92vh }
+/* Every size fills the stack: sir wants the room. The grip still resizes. */
+.bl-compact, .bl-tall, .bl-wide, .bl-full { width: var(--bl-w); height: var(--bl-h) }
+/* Expanded takes the whole screen, edge to edge. */
+.blades-stack-full { inset: 0 }
+.bl-expanded { width: 100vw; height: 100dvh }
 
 .bl-head {
   flex: 0 0 auto;
