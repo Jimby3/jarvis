@@ -43,11 +43,11 @@ ran 21 minutes with no progress shown. A crash still reads "done"; a reboot leav
 
 **Know what runs and why**
 11. Task record: title, why, folder, start/end, cost, turns, session id, parent task.
-12. Real states: queued, running, question, done, failed, stopped, stale (check the systemd unit).
-13. Live progress: `--output-format stream-json` → progress file; Jarvis can say the current step.
-14. One task per folder: queue or warn.
-15. `delegate_stop`.
-16. Follow-ups resume the same task, for any done task. Keep each round's result
+12. [done] Real states: queued, running, question, done, failed, stopped, stale (check the systemd unit).
+13. [done, from the transcript] Live progress: `--output-format stream-json` → progress file; Jarvis can say the current step.
+14. [done, queue] One task per folder: queue or warn.
+15. [done] `delegate_stop`.
+16. [done] Follow-ups resume the same task, for any done task. Keep each round's result
     (`answer` overwrites `result.json` today).
 
 **Smooth handoff**

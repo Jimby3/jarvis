@@ -15,7 +15,7 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { createBrain } from './brain.mjs'
 import { homedir, tmpdir } from 'node:os'
-import { appendFileSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
@@ -823,7 +823,8 @@ function stoppedTasks() {
     try {
       result = String(JSON.parse(read('result.json')).result ?? '')
     } catch {}
-    return [{ id, key: `${id}:${at}`, task: read('task'), question: read('question.md'), result }]
+    const state = existsSync(join(TASK_DIR, id, 'stopped')) ? 'stopped' : result ? 'done' : 'failed'
+    return [{ id, key: `${id}:${at}`, task: read('task'), question: read('question.md'), result, state }]
   })
 }
 
@@ -838,7 +839,7 @@ function taskBlades(all) {
       told.add(t.key)
       return {
         id: `task-${t.id}`,
-        title: t.question ? `Question from task ${t.id}` : `Task ${t.id} done`,
+        title: t.question ? `Question from task ${t.id}` : `Task ${t.id} ${t.state}`,
         kind: 'markup',
         html: `<p>${text(t.task)}</p><p>${text(t.question || t.result)}</p>`,
         size: 'compact',

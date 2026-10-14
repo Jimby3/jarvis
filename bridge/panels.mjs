@@ -442,8 +442,14 @@ export function displayServer(emit, emitBlade) {
         },
         (args) => delegate('start', args.dir, args.task),
       ),
-      tool('delegate_list', 'List the Claude Code tasks: id, state (running, done, question), task.', {}, () =>
-        delegate('list'),
+      tool(
+        'delegate_list',
+        'List the Claude Code tasks: id, state (queued, running, question, done, failed, stopped, stale), task, and the current step of a running task. A task waits as queued while another task runs in its folder. Stale means it died with no result.',
+        {},
+        () => delegate('list'),
+      ),
+      tool('delegate_stop', 'Stop a running or queued Claude Code task. Use it only when sir asks.', { id: taskId }, (args) =>
+        delegate('stop', args.id),
       ),
       tool(
         'delegate_show',
