@@ -1,4 +1,4 @@
-// Self-check: one question through the running bridge. Prints every frame.
+// Self-check: a ping gets a pong, then one question through the running bridge. Prints every frame.
 //   node scripts/test-bridge.mjs "Show the disk usage on a panel."
 import WebSocket from 'ws'
 
@@ -9,7 +9,10 @@ const ws = new WebSocket('ws://127.0.0.1:8787/ws', {
 })
 const start = Date.now()
 const kinds = new Set()
-ws.on('open', () => ws.send(JSON.stringify({ type: 'ask', text: question, id: 't1' })))
+ws.on('open', () => {
+  ws.send(JSON.stringify({ type: 'ping' })) // the page's heartbeat (src/lib/bridge.ts)
+  ws.send(JSON.stringify({ type: 'ask', text: question, id: 't1' }))
+})
 ws.on('message', (raw) => {
   const msg = JSON.parse(raw.toString())
   kinds.add(msg.type)
@@ -17,8 +20,9 @@ ws.on('message', (raw) => {
   // APPROVE=once or APPROVE=deny answers an approval card.
   if (msg.type === 'approval') ws.send(JSON.stringify({ type: 'approve', choice: process.env.APPROVE }))
   if (msg.type === 'done' || msg.type === 'error') {
-    console.assert(msg.type === 'done' && msg.text, 'FAIL: no answer')
-    console.log(msg.type === 'done' && msg.text ? 'PASS' : 'FAIL', [...kinds].join(','))
+    const ok = msg.type === 'done' && msg.text && kinds.has('pong')
+    console.log(ok ? 'PASS' : 'FAIL', [...kinds].join(','))
+    process.exitCode = ok ? 0 : 1
     ws.close()
   }
 })
