@@ -65,4 +65,11 @@ ran 21 minutes with no progress shown. A crash still reads "done"; a reboot leav
 25. Try Sonnet for the brain's dispatch decisions (default is `haiku`, `bridge/brain.mjs`).
 26. Evaluate rats once a readable zip arrives (the 2026-10-13 Discord upload is encrypted).
 
-**Open decision:** task storage — folders + `meta.json`, SQLite, or Hermes `~/.hermes/kanban.db`.
+**Decisions (Jimmy, 2026-10-14, after the RATS write-up):**
+- Storage: folders + `meta.json`. State is worked out each time (systemd unit + transcript +
+  result), not stored, so there is little to keep. SQLite only if the board needs queries.
+- Yes: 11–13, 15–21, 23 as cost report only (no budget limit).
+- 14: queue the second task in a folder. No worktrees.
+- 22: alert through the HUD and through Hermes when the HUD is closed.
+- Plan step: big tasks write `PLAN.md` and wait for a spoken approval. Small tasks run directly.
+- No: review step, 2-minute self-check, 24 (multi-step plans, revisit later), 25 (keep Haiku).
