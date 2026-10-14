@@ -76,6 +76,10 @@ const NAME = '(?:jarvis|jarvys|jervis|travis|jarviss|java\'s|jarv)'
 const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}[\\s,.!?]*$`, 'i')
 /** A leading vocative on a real command: "Jarvis, what's the weather". */
 const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}\\b[\\s,.:!?-]*`, 'i')
+/** His name anywhere in the sentence. */
+const ADDRESSED = new RegExp(`\\b${NAME}\\b`, 'i')
+/** Words that stop him mid-answer without asking anything. */
+const HALT = /^(?:stop|wait|cancel|enough|quiet|hold on|shut up|never ?mind|forget it)\b/i
 
 export default function App() {
   const store = useStore
@@ -372,7 +376,11 @@ export default function App() {
 
     // People keep using his name as a vocative once they're already talking to
     // him. Strip it rather than sending "jarvis" to the model as a question.
+    // While he thinks or talks the mic still hears the room. On a phone speech
+    // does not stop him (see startLoop), so only words meant for him count here.
+    const busy = phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
     if (BARE_NAME.test(text)) {
+      if (busy) onSpeechStart('name')
       listen(AWAIT_SPEECH_MS)
       return
     }
@@ -382,6 +390,16 @@ export default function App() {
       const word = said.toLowerCase().replace(/[^a-z]/g, '')
       if (word === 'confirm') decide(true)
       else if (word === 'deny' || word === 'cancel') decide(false)
+      return
+    }
+    if (busy && HALT.test(said)) {
+      onSpeechStart('stop word')
+      listen(AWAIT_SPEECH_MS)
+      return
+    }
+    if (busy && !ADDRESSED.test(text)) {
+      report(`dropped: room speech while he talks: "${said.slice(0, 60)}"`)
+      heard('drop', 'room speech while he talks')
       return
     }
     if (!said) {

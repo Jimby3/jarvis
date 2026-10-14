@@ -1,7 +1,8 @@
 // Voice self-check: fixed spoken clips as a fake mic into the live HUD, in headless Chromium.
 //   node scripts/test-voice.mjs
 // Clips come from Kokoro (127.0.0.1:8880) and are cached in ~/shots/voicetest/.
-// Asserts on the page's turn timeline (src/lib/timeline.ts): what was asked, and no interrupts.
+// Runs as a phone (coarse pointer). Asserts on the page's turn timeline (src/lib/timeline.ts):
+// what was asked, room speech dropped, and the only interrupt is the spoken "Stop".
 import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -17,9 +18,15 @@ const SCENE = [
   'Jarvis, what is two plus two?',
   30, // his answer, then the follow-up window is open
   'What is the capital of', 1.3, 'France?', // a pause after "of" must not split the question
+  20,
+  'Tell me about the moon in three sentences.',
+  6,
+  "She's being crazy today, honestly.", // room speech while he talks: dropped
+  4,
+  'Stop.', // stops him, asks nothing
   30,
 ]
-const EXPECT = [/(two|2) plus (two|2)/i, /capital of france/i]
+const EXPECT = [/(two|2) plus (two|2)/i, /capital of france/i, /moon/i]
 
 mkdirSync(dir, { recursive: true })
 const parts = []
@@ -71,6 +78,7 @@ try {
     new Promise((r) => { pending.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })) })
   const ev = async (expression) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result.value
 
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
   await cdp('Page.navigate', { url: URL_ })
   await sleep(3000)
   // Hands-free, server STT: the wake word starts the first turn, the follow-up window the second.
@@ -91,7 +99,10 @@ try {
   const asks = turns.filter((e) => e.ev === 'ask').map((e) => e.text)
   check(asks.length === EXPECT.length, `${EXPECT.length} questions asked (got ${asks.length})`)
   EXPECT.forEach((re, i) => check(re.test(asks[i] ?? ''), `question ${i + 1} ${re} <- ${JSON.stringify(asks[i])}`))
-  check(!turns.some((e) => e.ev === 'interrupt'), 'no interrupts')
+  check(await ev(`matchMedia('(pointer: coarse)').matches`), 'runs as a phone (coarse pointer)')
+  check(turns.some((e) => e.ev === 'drop' && /room speech/.test(e.text)), 'room speech dropped')
+  const cuts = turns.filter((e) => e.ev === 'interrupt').map((e) => e.text)
+  check(cuts.length === 1 && cuts[0] === 'stop word', `one interrupt, by "Stop" (got ${JSON.stringify(cuts)})`)
   for (const id of new Set(turns.filter((e) => e.ev === 'ask').map((e) => e.id))) {
     const at = (name) => turns.find((e) => e.id === id && e.ev === name)?.at
     const end = turns.filter((e) => e.id === id && e.ev === 'vad-end').at(-1)?.at
