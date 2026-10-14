@@ -1,5 +1,5 @@
 import type { AskHandlers } from './anthropic'
-import type { Blade, Panel } from '../store'
+import type { Approval, Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 import type { TurnEvent } from './timeline'
 
@@ -24,6 +24,8 @@ type Frame = {
   delta?: string
   name?: string
   command?: string
+  from?: string
+  context?: string
   text?: string
   message?: string
   panel?: Panel
@@ -98,14 +100,14 @@ export function watchBlades(fn: (blade: Blade) => void) {
  *  so the change is on screen as he says it, which means they cannot ride back
  *  on the turn's result. The op/args pair stays untyped here on purpose — this
  *  module is a transport, and the store is where the shape is decided. */
-/** Hermes holds a flagged command until the page answers. */
-let onApproval: ((command: string) => void) | null = null
-export function watchApproval(fn: (command: string) => void) {
+/** The brain or a Claude Code session holds a flagged command until the page answers. */
+let onApproval: ((a: Approval | null, id: string) => void) | null = null
+export function watchApproval(fn: (a: Approval | null, id: string) => void) {
   onApproval = fn
 }
-export function approve(yes: boolean): void {
+export function approve(id: string, yes: boolean): void {
   if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: 'approve', choice: yes ? 'once' : 'deny' }))
+    socket.send(JSON.stringify({ type: 'approve', id, choice: yes ? 'once' : 'deny' }))
   }
 }
 
@@ -292,7 +294,11 @@ function dispatch(ws: WebSocket) {
     } else if (msg.type === 'feedback') {
       onFeedback?.(msg.ok === true)
     } else if (msg.type === 'approval' && msg.command) {
-      onApproval?.(msg.command)
+      const id = msg.id ?? 'brain'
+      onApproval?.({ id, command: msg.command, from: msg.from, context: msg.context }, id)
+    } else if (msg.type === 'approval-done' && msg.id) {
+      // Answered on another page, in the terminal, or on the phone.
+      onApproval?.(null, msg.id)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.

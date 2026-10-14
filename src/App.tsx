@@ -86,7 +86,7 @@ const HALT = new RegExp(`^(?:${HALT_WORDS})\\b|\\b(?:${HALT_WORDS})[\\s.!?]*$`, 
 export default function App() {
   const store = useStore
   const phase = useStore((s) => s.phase)
-  const approval = useStore((s) => s.approval)
+  const approval = useStore((s) => s.approvals[0] ?? null)
   const micPhone = useStore((s) => s.micPhone)
   const restartVoice = useRef<(() => Promise<void>) | null>(null)
   // The Microphone setting changed: start the voice loop on the other engine.
@@ -94,8 +94,10 @@ export default function App() {
     void restartVoice.current?.()
   }, [micPhone])
   const decide = (yes: boolean) => {
-    approve(yes)
-    store.getState().setApproval(null)
+    const head = store.getState().approvals[0]
+    if (!head) return
+    approve(head.id, yes)
+    store.getState().dropApproval(head.id)
   }
   const history = useRef<Msg[]>([])
   const speaker = useRef<ReturnType<typeof createSpeaker> | null>(null)
@@ -163,8 +165,8 @@ export default function App() {
 
     clearIdle()
     const s = store.getState()
-    // A new question drops the old one; Hermes denies a command nobody answers.
-    s.setApproval(null)
+    // A new question drops the old one; the brain denies a command nobody answers.
+    s.dropApproval('brain')
     // Last turn's panels and blades go now, before the new answer starts
     // putting its own up. Anything the model marked sticky survives.
     s.clearPanels()
@@ -251,7 +253,7 @@ export default function App() {
         sfx.duck(false)
         music.duck(false)
         store.getState().setActiveTool(null)
-        store.getState().setApproval(null)
+        store.getState().dropApproval('brain')
         music.working(false)
         // Stay open. Having to say his name again to add one more sentence is
         // the difference between a conversation and a vending machine.
@@ -317,7 +319,7 @@ export default function App() {
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot' || phase === 'dormant') return
     // A spoken "confirm" must not cut off the turn that waits for it.
-    if (store.getState().approval) return
+    if (store.getState().approvals.length) return
 
     const wasBusy =
       phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
@@ -394,7 +396,7 @@ export default function App() {
       return
     }
     const said = text.replace(LEADING_NAME, '').trim()
-    if (store.getState().approval) {
+    if (store.getState().approvals.length) {
       // Only the exact word counts. Any other speech leaves the card open.
       const word = said.toLowerCase().replace(/[^a-z]/g, '')
       if (word === 'confirm') decide(true)
@@ -532,7 +534,7 @@ export default function App() {
     // The interface is JARVIS's to drive. These arrive out of band, pushed
     // mid-turn the way panels are, so a command can retint the reactor or put
     // something into orbit while he is still speaking the sentence about it.
-    watchApproval((command) => store.getState().setApproval(command))
+    watchApproval((a, id) => (a ? store.getState().addApproval(a) : store.getState().dropApproval(id)))
 
     watchUi((op, args) => {
       const s = store.getState()
@@ -829,8 +831,9 @@ export default function App() {
       <Ignition onStart={() => void powerOn()} />
       {approval && (
         <div className="approval" role="alertdialog" aria-label="Approve command">
-          <p>Jarvis wants to run</p>
-          <pre>{approval}</pre>
+          <p>{approval.from ? `${approval.from} wants to run` : 'Jarvis wants to run'}</p>
+          {approval.context && <blockquote>{approval.context}</blockquote>}
+          <pre>{approval.command}</pre>
           <div>
             <button type="button" onClick={() => decide(false)}>Deny</button>
             <button type="button" className="approval-yes" onClick={() => decide(true)}>Approve</button>

@@ -2019,6 +2019,7 @@ kbd {
 }
 .approval .approval-yes { color: #04101a; background: #ffb347; border-color: #ffb347; }
 .approval button:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
+.approval blockquote { margin: 0 0 10px; max-height: 20vh; overflow: auto; white-space: pre-wrap; font-size: 13px; opacity: 0.8; }
 .approval small { display: block; margin-top: 10px; opacity: 0.6; }
 
 /* Feedback: a faint button in the lower right, above the hold area. */

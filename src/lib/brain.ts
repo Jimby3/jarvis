@@ -2,7 +2,7 @@ import { BACKEND } from '../config'
 import * as direct from './anthropic'
 import * as bridge from './bridge'
 import type { AskHandlers, Msg } from './anthropic'
-import type { Blade, Panel } from '../store'
+import type { Approval, Blade, Panel } from '../store'
 
 export type { AskHandlers, Msg }
 export type { ConnectionState } from './bridge'
@@ -69,12 +69,12 @@ export function watchUi(fn: (op: string, args: any) => void): void {
   if (usingBridge) bridge.watchUi(fn)
 }
 
-export function watchApproval(fn: (command: string) => void): void {
+export function watchApproval(fn: (a: Approval | null, id: string) => void): void {
   if (usingBridge) bridge.watchApproval(fn)
 }
 
-export function approve(yes: boolean): void {
-  if (usingBridge) bridge.approve(yes)
+export function approve(id: string, yes: boolean): void {
+  if (usingBridge) bridge.approve(id, yes)
 }
 
 /**

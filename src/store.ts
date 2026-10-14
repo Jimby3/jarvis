@@ -52,6 +52,16 @@ export type Blade = {
   hold: 'turn' | 'sticky'
 }
 
+/** A command that waits for sir. Id 'brain' is Jarvis's own; others come from Claude Code sessions. */
+export type Approval = {
+  id: string
+  command: string
+  /** Who asks, e.g. "Claude Code · jarvis". */
+  from?: string
+  /** What the session said before it asked. */
+  context?: string
+}
+
 export type Turn = {
   id: string
   role: 'user' | 'jarvis'
@@ -218,8 +228,8 @@ type State = {
   caption: string
   turns: Turn[]
   activeTool: string | null
-  /** The command that waits for a yes or no. */
-  approval: string | null
+  /** Commands that wait for a yes or no. The first one is on screen. */
+  approvals: Approval[]
   error: string | null
   connected: string[]
   /** Name of the speech-synthesis voice in use, shown in the HUD. */
@@ -264,7 +274,8 @@ type State = {
   setLevel: (l: number) => void
   setCaption: (c: string) => void
   setActiveTool: (t: string | null) => void
-  setApproval: (c: string | null) => void
+  addApproval: (a: Approval) => void
+  dropApproval: (id: string) => void
   setError: (e: string | null) => void
   setConnected: (c: string[]) => void
   pushTurn: (t: Turn) => void
@@ -285,7 +296,7 @@ export const useStore = create<State>((set) => ({
   caption: '',
   turns: [],
   activeTool: null,
-  approval: null,
+  approvals: [],
   error: null,
   connected: [],
   voice: '',
@@ -370,7 +381,8 @@ export const useStore = create<State>((set) => ({
   setLevel: (level) => set({ level }),
   setCaption: (caption) => set({ caption }),
   setActiveTool: (activeTool) => set({ activeTool }),
-  setApproval: (approval) => set({ approval }),
+  addApproval: (a) => set((s) => ({ approvals: [...s.approvals.filter((x) => x.id !== a.id), a] })),
+  dropApproval: (id) => set((s) => ({ approvals: s.approvals.filter((x) => x.id !== id) })),
   setError: (error) => set({ error }),
   setConnected: (connected) => set({ connected }),
   pushTurn: (turn) => set((s) => ({ turns: [...s.turns.slice(-40), turn] })),

@@ -14,6 +14,7 @@ import { WebSocketServer } from 'ws'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { createBrain } from './brain.mjs'
+import { createApprovals } from './approvals.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -741,8 +742,12 @@ const brain = createBrain(
   broadcast,
 )
 
+// Approval requests from Claude Code sessions. See approvals.mjs.
+const approvals = createApprovals(broadcast, () => [...wss.clients].some((c) => c.readyState === c.OPEN))
+
 http
   .createServer(async (req, res) => {
+    if (req.method === 'POST' && req.url === '/hook/permission') return approvals.hook(req, res)
     const build = HUD_SERVERS[req.url]
     if (!build || req.method !== 'POST') {
       res.writeHead(build ? 405 : 404)
@@ -764,7 +769,7 @@ http
     }
   })
   .listen(MCP_PORT, '127.0.0.1')
-console.log(`[jarvis] HUD tools for Hermes on 127.0.0.1:${MCP_PORT}/display and /ui`)
+console.log(`[jarvis] HUD tools for Hermes on 127.0.0.1:${MCP_PORT}/display and /ui, approval hook on /hook/permission`)
 
 // Output folder of the Hermes cron job `morning-brief`.
 const BRIEF_DIR = join(homedir(), '.hermes/cron/output', process.env.JARVIS_BRIEF_JOB ?? '276f80468d52')
@@ -887,6 +892,7 @@ wss.on('connection', (socket) => {
   const brief = briefBlade()
   if (brief) send({ type: 'blade', blade: brief })
   for (const blade of taskBlades(true)) send({ type: 'blade', blade })
+  for (const card of approvals.cards()) send(card)
 
   socket.on('message', (raw) => {
     let msg
@@ -949,7 +955,7 @@ wss.on('connection', (socket) => {
       )
       drawn.delete(msg.id)
     }
-    if (msg.type === 'approve') brain.approve(msg.choice)
+    if (msg.type === 'approve' && !approvals.answer(msg.id, msg.choice)) brain.approve(msg.choice)
   })
 
   socket.on('close', () => {
