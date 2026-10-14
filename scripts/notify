@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Post one message to Jimmy's #jarvis Discord channel, as LifeBot.
+#   notify <text>
+# Channel id: ~/.hermes/jarvis/discord.json. Token: discord-hub's .env (not copied here).
+set -uo pipefail
+channel=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["channel"])' "$HOME/.hermes/jarvis/discord.json") || exit 0
+token=$(grep -oP '^DISCORD_TOKEN=\K.*' "$HOME/services/discord-hub/.env") || exit 0
+python3 -c 'import json,sys; print(json.dumps({"content": sys.argv[1][:1900], "allowed_mentions": {"parse": []}}))' "$1" |
+  curl -sf -o /dev/null -X POST "https://discord.com/api/v10/channels/$channel/messages" \
+    -H "Authorization: Bot $token" -H "User-Agent: DiscordBot (jarvis, 1.0)" -H "Content-Type: application/json" --data-binary @- ||
+  echo "notify: Discord post failed" >&2

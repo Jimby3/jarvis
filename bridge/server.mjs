@@ -15,6 +15,7 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { createBrain } from './brain.mjs'
 import { homedir, tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
@@ -828,6 +829,24 @@ function stoppedTasks() {
   })
 }
 
+let summaryDay = ''
+
+/** One line per task that started since yesterday, or still runs or waits: id, state, task. */
+function daySummary() {
+  let out = ''
+  try {
+    out = execFileSync(new URL('../scripts/delegate', import.meta.url).pathname, ['list'], { encoding: 'utf8' })
+  } catch {
+    return ''
+  }
+  const since = new Date(Date.now() - 864e5)
+  const mmdd = (d) => `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  return out
+    .split('\n')
+    .filter((l) => l && (l.slice(0, 4) >= mmdd(since) || /^\S+  (running|queued|question) /.test(l)))
+    .join('\n')
+}
+
 /** A blade for each new stopped task. `all` also repeats the open questions. */
 function taskBlades(all) {
   // Model text goes in as text, never as markup.
@@ -879,9 +898,16 @@ wss.on('connection', (socket) => {
     if (msg.type === 'ask' && typeof msg.text === 'string') {
       const waiting = stoppedTasks().filter((t) => t.question).map((t) => t.id)
       // Jarvis cannot see the blades, so each turn tells him which tasks wait.
-      const taskNote = waiting.length
+      let taskNote = waiting.length
         ? `[Note from the HUD: delegated tasks that wait for sir's answer: ${waiting.join(', ')}. Tell him, and read each with the delegate_show tool.]\n\n`
         : ''
+      // The first question of each day also gets what ran since yesterday.
+      const today = new Date().toDateString()
+      if (summaryDay !== today) {
+        summaryDay = today
+        const summary = daySummary()
+        if (summary) taskNote += `[Note from the HUD: Claude tasks since yesterday:\n${summary}\nMention briefly what finished and what waits, once, before the answer.]\n\n`
+      }
       brain.ask(taskNote + msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
     if (msg.type === 'ping') send({ type: 'pong' })

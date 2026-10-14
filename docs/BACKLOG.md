@@ -51,16 +51,16 @@ ran 21 minutes with no progress shown. A crash still reads "done"; a reboot leav
     (`answer` overwrites `result.json` today).
 
 **Smooth handoff**
-17. Structured brief in `delegate_start`: goal, context, done test, limits.
-18. Check open and recent tasks before starting; resume a related one instead.
-19. Attach recent conversation turns and earlier results for the same folder.
-20. Daily session start: summary of running tasks, open questions, yesterday's results
+17. [done] Structured brief in `delegate_start`: goal, context, done test, limits.
+18. [done, by tool rule] Check open and recent tasks before starting; resume a related one instead.
+19. [done: brief context + last 3 folder results] Attach recent conversation turns and earlier results for the same folder.
+20. [done] Daily session start: summary of running tasks, open questions, yesterday's results
     (today only waiting questions are injected, `bridge/server.mjs:878`).
 21. [done, `board` tool] Task board blade: running tasks, folder, elapsed, current step; show, answer, stop.
 
 **Later**
-22. Notify through the Hermes gateway when the HUD is closed.
-23. Budget or model per task, with cost reported.
+22. [done: #jarvis Discord via LifeBot; Hermes has no chat platform] Notify through the Hermes gateway when the HUD is closed.
+23. [done: cost in delegate show] Budget or model per task, with cost reported.
 24. Multi-step plans with dependencies.
 25. Try Sonnet for the brain's dispatch decisions (default is `haiku`, `bridge/brain.mjs`).
 26. Evaluate rats once a readable zip arrives (the 2026-10-13 Discord upload is encrypted).

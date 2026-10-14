@@ -460,12 +460,21 @@ export function displayServer(emit, emitBlade) {
 
       tool(
         'delegate_start',
-        'Start a Claude Code task in a project folder. Use it only after sir said yes to the brief. Returns the task id. Do not wait for the task.',
+        'Start a Claude Code task in a project folder. Use it only after sir said yes to the brief. First call delegate_list: if a task in the same folder covers the same thing, use delegate_answer on it instead of starting a new one. Big jobs (several files, a new feature, anything unclear) get a plan first: put "plan" in limits. Returns the task id. Do not wait for the task.',
         {
           dir: z.string().describe('Absolute path of the project folder.'),
-          task: z.string().describe('The full brief. It must stand alone.'),
+          goal: z.string().describe('What sir wants, in one or two sentences.'),
+          context: z.string().describe("What sir said about it, in his own words, including the last few turns that matter. The task cannot see this conversation."),
+          done: z.string().describe('How the task can tell it is finished: what to check or test.'),
+          limits: z.string().optional().describe('What not to touch or do. "plan" makes the task write PLAN.md and ask for approval before it changes anything.'),
         },
-        (args) => delegate('start', args.dir, args.task),
+        (args) => {
+          const plan = /\bplan\b/i.test(args.limits ?? '')
+            ? '\n\nFirst write PLAN.md in the folder, then write the question "Approve this plan?" with a 3-line summary, and stop. Change nothing else until sir approves.'
+            : ''
+          const brief = `Goal: ${args.goal}\n\nContext from sir: ${args.context}\n\nDone when: ${args.done}${args.limits ? `\n\nLimits: ${args.limits}` : ''}${plan}`
+          return delegate('start', args.dir, brief)
+        },
       ),
       tool(
         'delegate_list',
@@ -478,13 +487,13 @@ export function displayServer(emit, emitBlade) {
       ),
       tool(
         'delegate_show',
-        'Read one Claude Code task: its brief, its question for sir, its result.',
+        'Read one Claude Code task: its brief, state, current step, question for sir, result, and cost.',
         { id: taskId },
         (args) => delegate('show', args.id),
       ),
       tool(
         'delegate_answer',
-        "Resume a Claude Code task that asked a question, with sir's answer.",
+        "Resume a Claude Code task with sir's answer to its question, a plan approval, or a follow-up. Works on any task that is not running or queued; it continues the same session.",
         { id: taskId, answer: z.string().describe("Sir's answer, in full.") },
         (args) => delegate('answer', args.id, args.answer),
       ),

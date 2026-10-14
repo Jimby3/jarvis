@@ -52,6 +52,7 @@ for (const t of tasks) {
     note = `Jarvis task ${t.id} opened ${url}.`
   }
   gh('issue', 'comment', n, '-R', `${OWNER}/${repo}`, '--body', note.slice(0, 60000))
+  run(new URL('./notify', import.meta.url).pathname, [`Item ${repo}#${n}: ${note.slice(0, 1500)}`])
   writeFileSync(join(t.dir, 'reported'), note + '\n')
   console.log(`reported ${repo}#${n}: ${note.split('\n')[0]}`)
 }

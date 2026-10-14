@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 T=$(mktemp -d -p "$HOME/.cache") # delegate refuses folders outside $HOME
-export DELEGATE_ROOT="$T/tasks" DELEGATE_CLAUDE="$T/claude"
+export DELEGATE_ROOT="$T/tasks" DELEGATE_CLAUDE="$T/claude" DELEGATE_NOTIFY="$T/notify"
 mkdir -p "$T/a" "$T/b" "$DELEGATE_ROOT"
 # Fake claude: "sleep N" in the prompt sleeps N seconds; "fail" ends with an error.
 cat > "$DELEGATE_CLAUDE" <<'FAKE'
@@ -14,6 +14,7 @@ grep -q fail <<<"$2" && { echo '{"is_error": true, "result": ""}'; exit 1; }
 echo "{\"is_error\": false, \"result\": \"ok\", \"session_id\": \"${10}\"}"
 FAKE
 chmod +x "$DELEGATE_CLAUDE"
+printf '#!/usr/bin/env bash\necho "$1" >> "%s/notes"\n' "$T" > "$T/notify"; chmod +x "$T/notify"
 failed=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got '$2', want '$3'"; failed=1; fi; }
 st() { ./delegate list | awk -v id="$1" '$1 == id { print $2 }'; }
@@ -46,6 +47,9 @@ touch "$DELEGATE_ROOT/$a1/done"
 sleep 2
 check "answer resumes the same session" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["session_id"])' "$DELEGATE_ROOT/$a2/result.json")" "$(cat "$DELEGATE_ROOT/$a2/session")"
 check "the earlier round's result is kept" "$(ls "$DELEGATE_ROOT/$a2" | grep -c '^result-')" 1
+
+check "a finished task posts an alert" "$(grep -c "^Task $b1 failed" "$T/notes")" 1
+check "a later task in the folder gets the earlier results" "$(grep -c "^Earlier tasks in this folder" "$DELEGATE_ROOT/$s2/prompt")" 1
 
 rm -rf "$T"
 [ $failed = 0 ] && echo "PASS all" || { echo FAIL; exit 1; }

@@ -11,16 +11,19 @@ set -euo pipefail
 # Both can be overridden for scripts/test-delegate.sh.
 ROOT="${DELEGATE_ROOT:-$HOME/.hermes/jarvis/tasks}"
 CLAUDE="${DELEGATE_CLAUDE:-$HOME/.local/bin/claude}"
+NOTIFY="${DELEGATE_NOTIFY:-$(dirname "$(realpath "$0")")/notify}"
 SELF=$(realpath "$0")
 
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$1" "$2" 2>/dev/null || true; }
 unit() { echo "jarvis-task-$(basename "$1")"; }
 
+# A done file means the run is over, even while its unit still runs "notify" and "next".
 state() {
-  if systemctl --user is-active --quiet "$(unit "$1")"; then echo running
+  if [ ! -e "$1/done" ]; then
+    if systemctl --user is-active --quiet "$(unit "$1")"; then echo running
+    elif [ -e "$1/queued" ]; then echo queued
+    else echo stale; fi
   elif [ -e "$1/stopped" ]; then echo stopped
-  elif [ -e "$1/queued" ]; then echo queued
-  elif [ ! -e "$1/done" ]; then echo stale
   elif [ -s "$1/question.md" ]; then echo question
   elif [ "$(field "$1/result.json" is_error)" = False ] && [ -n "$(field "$1/result.json" result)" ]; then echo done
   else echo failed; fi
@@ -77,10 +80,11 @@ launch() {
   [ -e "$d/started" ] && flag=--resume
   if [ -s "$d/result.json" ]; then mv "$d/result.json" "$d/result-$(date +%s).json"; fi
   touch "$d/started"
+  # No ${...} in the command: systemd expands it before bash runs.
   # Jimmy chose auto mode on 2026-10-13: the task runs commands, and the classifier refuses the dangerous ones.
-  systemd-run --user --quiet --collect --unit "$(unit "$d")" --setenv=DELEGATE_ROOT="$ROOT" --setenv=DELEGATE_CLAUDE="$CLAUDE" \
+  systemd-run --user --quiet --collect --unit "$(unit "$d")" --setenv=DELEGATE_ROOT="$ROOT" --setenv=DELEGATE_CLAUDE="$CLAUDE" --setenv=DELEGATE_NOTIFY="$NOTIFY" \
     --working-directory "$(cat "$d/dir")" \
-    bash -c '"$0" -p "$(cat "$1/prompt")" --permission-mode auto --add-dir "$1" --output-format json "$2" "$(cat "$1/session")" > "$1/result.json" 2> "$1/error.log"; touch "$1/done"; "$3" next "$(cat "$1/dir")"' \
+    bash -c '"$0" -p "$(cat "$1/prompt")" --permission-mode auto --add-dir "$1" --output-format json "$2" "$(cat "$1/session")" > "$1/result.json" 2> "$1/error.log"; touch "$1/done"; "$3" notify "$(basename "$1")"; "$3" next "$(cat "$1/dir")"' \
     "$CLAUDE" "$d" "$flag" "$SELF"
 }
 
@@ -94,7 +98,17 @@ case "${1:-}" in
     echo "$dir" > "$ROOT/$id/dir"
     echo "$3" > "$ROOT/$id/task"
     uuidgen > "$ROOT/$id/session"
+    # The last 3 tasks in this folder, so a follow-up knows what was done.
+    earlier=$(for d in "$ROOT"/*/; do
+      d=${d%/}
+      [ "$d" != "$ROOT/$id" ] && [ "$(cat "$d/dir" 2>/dev/null)" = "$dir" ] || continue
+      echo "- $(basename "$d") ($(state "$d")): $(head -c 200 "$d/task" | tr '\n' ' ') -> $(field "$d/result.json" result | head -c 300 | tr '\n' ' ')"
+    done | tail -3)
     run "$id" "$3
+${earlier:+
+Earlier tasks in this folder:
+$earlier
+}
 
 Jimmy is not here. If you need a decision from him, do not guess: write the question to $ROOT/$id/question.md and stop. Do the same when a command is refused, and before a step that deletes data or cannot be undone. End with a short report of what you changed and what you verified."
     ;;
@@ -118,6 +132,22 @@ Jimmy is not here. If you need a decision from him, do not guess: write the ques
     # "if", not "&&": a false test on the last line would fail the whole command.
     if [ -s "$d/question.md" ]; then echo "Question:"; cat "$d/question.md"; fi
     if [ -e "$d/done" ]; then echo "Result:"; field "$d/result.json" result; cat "$d/error.log"; fi
+    # Every round's cost, from each result file.
+    python3 -c 'import json,sys
+c = 0
+for f in sys.argv[1:]:
+    try: c += json.load(open(f)).get("total_cost_usd", 0)
+    except (OSError, ValueError): pass
+if c: print(f"Cost: ${c:.2f}")' "$d"/result*.json
+    ;;
+  notify)
+    # One Discord message when a task ends. autostart.mjs reports auto tasks, except their questions.
+    d="$ROOT/$2"
+    s=$(state "$d")
+    if [ -e "$d/issue" ] && [ "$s" != question ]; then exit 0; fi
+    text=$(if [ "$s" = question ]; then cat "$d/question.md"; else field "$d/result.json" result; fi)
+    "$NOTIFY" "Task $2 $s: $(head -c 120 "$d/task" | tr '\n' ' ')
+${text:0:1500}" || true
     ;;
   answer)
     d="$ROOT/$2"
