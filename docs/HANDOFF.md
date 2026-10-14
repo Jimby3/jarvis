@@ -42,6 +42,23 @@ Phase 1 items 2, 3, 5–10 are committed (`c553f97`..`8101703`). One commit per 
 - **Small fixes (item 10):** hold pre-roll (400 ms), socket ping/pong (20 s, drop after 5 s
   silence), `hermes-gateway` restarted for TTS speed 1.25.
 
+## Task system (2026-10-14, later)
+Built from Jimmy's answers to the RATS comparison. Decisions are in `docs/BACKLOG.md` Phase 2.
+- `scripts/delegate`: state is worked out each time (unit + done file + result): queued,
+  running, question, done, failed, stopped, stale. Session id set at launch, current step from
+  the transcript, one task per folder (queue), stop, answers resume the same session, cost.
+  Each task end posts to Discord `#jarvis` (`scripts/notify`, LifeBot token).
+  Check: `bash scripts/test-delegate.sh`.
+- `scripts/items`: work items are GitHub issues (jarvis, tandem, Scrollkeeper, wsl-workspace
+  with a `project:<name>` label). Brain tools `items_*`; a brain dump becomes several issues.
+- `board` brain tool: sticky blade with tasks and items; tap buttons Show, Stop, Start.
+- `scripts/autostart.mjs`, `jarvis-autostart.timer` (user unit, 5 min): the oldest open issue
+  labelled `auto` becomes a task in a worktree under `~/.hermes/jarvis/worktrees`, branch
+  `task-<repo>-<n>` cut from the remote base. When it ends: push + PR that closes the issue.
+  Repos with no GitHub remote (discord-hub, jarvis-web, local tandem) get a comment only.
+- Not built: review step, self-check, multi-step plans, Sonnet. Worktrees are not removed
+  after merge yet.
+
 ## Findings
 - Speech end to ask: 2.6–3.5 s. Silero waits 900 ms, then Whisper `small.en` int8 takes about
   2.5 s per clip (1.5 s standalone; server load is about 9 on 12 cores). `beam_size=1` gave
