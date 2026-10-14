@@ -304,6 +304,13 @@ body::after {
   opacity: 0.85;
   max-width: 66vw;
   text-align: center;
+  /* Only the newest 2 lines: a long caption grew up into the log above it. */
+  line-height: 1.35;
+  max-height: 2.7em;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 
 .error {
