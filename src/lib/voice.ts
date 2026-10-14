@@ -1,6 +1,7 @@
 import { BRIDGE_HTTP_URL } from '../config'
 import { getMic } from './audio'
 import { speakingNow, speakingSince } from './tts'
+import { report } from './bridge'
 import { startVad, type Vad } from './vad'
 import { caps } from './capabilities'
 
@@ -53,6 +54,8 @@ export type VoiceHandlers = {
 
 export type Voice = {
   stop: () => void
+  /** Hold to talk: listen from the press, send on release with no wait. */
+  hold: (on: boolean) => void
   /** True while a recogniser is actually running. */
   live: () => boolean
 }
@@ -366,6 +369,7 @@ export const diag = {
 /** Record why a transcript went nowhere. Silence always has a reason; this is
  *  the difference between debugging it and speculating about it. */
 function drop(why: string) {
+  report(`dropped: ${why}`)
   diag.dropped = why
 }
 
@@ -396,16 +400,20 @@ export async function startVoice(h: VoiceHandlers): Promise<Voice> {
         ? 'Microphone access denied — voice input is unavailable.'
         : 'No microphone available.',
     )
-    return { stop: () => {}, live: () => false }
+    return { stop: () => {}, hold: () => {}, live: () => false }
   }
-  diag.engine = caps().stt ? 'elevenlabs' : 'browser'
-  return caps().stt ? startElevenVoice(h) : startBrowserVoice(h)
+  // The Microphone setting picks the phone's own recognition: words arrive while you speak, with no upload.
+  const server = caps().stt && localStorage.getItem('jarvis.stt') !== 'phone'
+  diag.engine = server ? 'elevenlabs' : 'browser'
+  return server ? startElevenVoice(h) : startBrowserVoice(h)
 }
 
 /** VAD + ElevenLabs Scribe. */
 async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
   let lastWake = 0
   let vad: Vad | null = null
+  // Set on release of a hold: the next transcript is the whole turn.
+  let sendNow = false
 
   /**
    * Segments waiting for the transcriber, oldest first.
@@ -447,7 +455,10 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
    */
   const transcribe = async (blob: Blob) => {
     const mode = h.mode()
+    const released = sendNow
+    sendNow = false
     if (mode === 'deaf') return
+    report(`segment in mode ${mode}`)
     const t0 = performance.now()
     try {
       const res = await fetch(`${BRIDGE_HTTP_URL}/stt`, {
@@ -497,6 +508,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       // Not a turn yet — a piece of one. The assembler decides when the thought
       // is finished, reading the words and whether the room is still noisy.
       assemble.feed(said, vad?.meter().speaking ?? false)
+      if (released) assemble.flush()
     } catch (err) {
       diag.restarts++
       diag.lastError = String(err)
@@ -581,6 +593,10 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       vad?.stop()
       diag.running = false
     },
+    hold: (on) => {
+      if (!on) sendNow = true
+      vad?.hold(on)
+    },
     live: () => vad?.live() ?? false,
   }
 }
@@ -604,7 +620,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
   if (!Ctor) {
     h.onError('This browser has no speech recognition — use Chrome or Edge, or add an ElevenLabs key.')
-    return { stop: () => {}, live: () => false }
+    return { stop: () => {}, hold: () => {}, live: () => false }
   }
 
   let stopped = false
@@ -825,6 +841,10 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
       } catch {
         /* noop */
       }
+    },
+    // shortcut: the phone's recogniser ends the words itself, so release only sends what is held.
+    hold: (on) => {
+      if (!on) setTimeout(() => assemble.flush(), 400)
     },
     live: () => running,
   }

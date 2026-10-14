@@ -4,8 +4,10 @@ import { Hud } from './ui/Hud'
 import { Boot } from './ui/Boot'
 import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
+import { Feedback } from './ui/Feedback'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
+import { report } from './lib/bridge'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
 import * as sfx from './lib/sfx'
 import * as music from './lib/music'
@@ -57,6 +59,9 @@ const AWAIT_SPEECH_MS = 14000
  *  again to continue a thought. */
 const FOLLOW_UP_MS = 30000
 
+/** Off by default: an open microphone takes every voice in the room as sir's. */
+const handsFree = () => useStore.getState().handsFree
+
 /** crypto.randomUUID needs a secure context, which a LAN address over plain
  *  http is not. Not worth failing a whole turn over an id. */
 const newId = () =>
@@ -75,6 +80,12 @@ export default function App() {
   const store = useStore
   const phase = useStore((s) => s.phase)
   const approval = useStore((s) => s.approval)
+  const micPhone = useStore((s) => s.micPhone)
+  const restartVoice = useRef<(() => Promise<void>) | null>(null)
+  // The Microphone setting changed: start the voice loop on the other engine.
+  useEffect(() => {
+    void restartVoice.current?.()
+  }, [micPhone])
   const decide = (yes: boolean) => {
     approve(yes)
     store.getState().setApproval(null)
@@ -151,6 +162,8 @@ export default function App() {
     s.pushTurn({ id: newId(), role: 'user', text: said })
     s.setPhase('thinking')
 
+    // A second question must not talk over the answer to the first.
+    silence()
     const spk = createSpeaker()
     speaker.current = spk
     sfx.duck(true)
@@ -228,7 +241,8 @@ export default function App() {
         music.working(false)
         // Stay open. Having to say his name again to add one more sentence is
         // the difference between a conversation and a vending machine.
-        listen(FOLLOW_UP_MS)
+        if (handsFree()) listen(FOLLOW_UP_MS)
+        else goDormant()
       }
     }
   }
@@ -242,7 +256,8 @@ export default function App() {
       case 'boot':
         return 'deaf'
       case 'dormant':
-        return 'wake'
+        // Without hands-free he listens only after the Talk button.
+        return handsFree() ? 'wake' : 'deaf'
       case 'waking':
       case 'listening':
         return 'command'
@@ -323,6 +338,21 @@ export default function App() {
     } else {
       onWake('')
     }
+  }
+
+  /** Hold the circle to talk: he listens from the press and answers on release. */
+  const holdStart = () => {
+    const s = store.getState()
+    report(`hold in phase ${s.phase}, mic ${s.micPhone ? 'phone' : 'server'}, hands-free ${s.handsFree}`)
+    if (s.phase !== 'dormant') onSpeechStart() // stops an answer in flight
+    listen(AWAIT_SPEECH_MS)
+    clearIdle() // no standby while the finger is down
+    voice.current?.hold(true)
+  }
+  const holdEnd = () => {
+    if (store.getState().phase !== 'listening') return
+    voice.current?.hold(false)
+    idleTimer.current = setTimeout(goDormant, AWAIT_SPEECH_MS)
   }
 
   const onUtterance = (text: string) => {
@@ -499,6 +529,10 @@ export default function App() {
       }
     })
     const warming = warm().catch((err: Error) => s.setError(err.message))
+    // The start-up animation gets one second, no more.
+    const shown = new Promise((r) => setTimeout(r, 1000))
+    // Started here so it runs beside the connection, not after it. It never throws.
+    const probing = probeCapabilities()
 
     if (!usingBridge && !env.anthropicKey) {
       s.setError(
@@ -524,11 +558,6 @@ export default function App() {
       }, 200)
     }
 
-    // Long enough for the four-beat start-up sequence in Boot.tsx to play —
-    // status bar, rings, suit schematic, reactor power-up — before the live
-    // interface takes over. Kept a touch under the boot cue so the music is
-    // still rising as the reactor lands.
-    await new Promise((r) => setTimeout(r, 9200)) // boot sequence
     await warming
     store.getState().setConnected(connectedLabels())
     store.getState().setVoice(currentVoiceName())
@@ -549,10 +578,10 @@ export default function App() {
     // Ask the bridge which speech engines exist before the loop starts, so the
     // first turn already uses ElevenLabs when a key is present and the browser
     // fallback when it is not — no flag, no reload.
-    await probeCapabilities()
+    await probing
 
-    // One voice loop, started once, running until the page closes.
-    voice.current = await startVoice({
+    // One voice loop, running until the page closes or the Microphone setting changes.
+    const startLoop = () => startVoice({
       mode,
       onWake,
       onSpeechStart: () => {
@@ -560,12 +589,21 @@ export default function App() {
         // and read as a barge-in. Loudness alone stops him only mid-sentence.
         const s = store.getState()
         if (s.phase !== 'speaking' || s.activeTool) return
+        // A phone's speaker sits beside its microphone, so his own voice reads
+        // as a barge-in and cuts him off. On a phone a press on the circle stops him.
+        if (matchMedia('(pointer: coarse)').matches) return
         onSpeechStart()
       },
       onPartial,
       onUtterance,
       onError: onVoiceError,
     })
+    voice.current = await startLoop()
+    restartVoice.current = async () => {
+      voice.current?.stop()
+      voice.current = await startLoop()
+    }
+    await shown
 
     store.getState().setPhase('dormant')
   }
@@ -742,6 +780,18 @@ export default function App() {
         </div>
       )}
       {phase !== 'offline' && phase !== 'boot' && (
+        <button
+          type="button"
+          className="hold"
+          aria-label="Hold to talk"
+          onPointerDown={holdStart}
+          onPointerUp={holdEnd}
+          onPointerCancel={holdEnd}
+          onPointerLeave={holdEnd}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+      )}
+      {phase !== 'offline' && phase !== 'boot' && (
         <form
           className="ask"
           onSubmit={(e) => {
@@ -755,11 +805,9 @@ export default function App() {
           }}
         >
           <input name="q" placeholder="Type to Jarvis" autoComplete="off" aria-label="Message to Jarvis" />
-          <button type="button" className="ask-talk" onClick={talk}>
-            {phase === 'listening' || phase === 'waking' ? 'Listening' : 'Talk'}
-          </button>
         </form>
       )}
+      {phase !== 'offline' && phase !== 'boot' && <Feedback />}
     </>
   )
 }

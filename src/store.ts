@@ -224,6 +224,10 @@ type State = {
   connected: string[]
   /** Name of the speech-synthesis voice in use, shown in the HUD. */
   voice: string
+  /** Wake word and open follow-up microphone. Off: he listens only on a hold. */
+  handsFree: boolean
+  /** Speech to text on the phone itself, not on the server. */
+  micPhone: boolean
   /** Whether the camera is on and hands are being tracked. Store-backed rather
    *  than read off the tracker, because the indicator has to re-render. */
   gestures: boolean
@@ -244,6 +248,8 @@ type State = {
   ui: UiState
 
   setVoice: (v: string) => void
+  setHandsFree: (on: boolean) => void
+  setMicPhone: (on: boolean) => void
   setGestures: (on: boolean) => void
   setLooking: (why: string | null) => void
   setBootNote: (n: string) => void
@@ -283,6 +289,8 @@ export const useStore = create<State>((set) => ({
   error: null,
   connected: [],
   voice: '',
+  handsFree: localStorage.getItem('jarvis.handsfree') === 'on',
+  micPhone: localStorage.getItem('jarvis.stt') === 'phone',
   gestures: false,
   looking: null,
   panels: [],
@@ -293,6 +301,14 @@ export const useStore = create<State>((set) => ({
   ui: defaultUi(),
 
   setVoice: (voice) => set({ voice }),
+  setHandsFree: (handsFree) => {
+    localStorage.setItem('jarvis.handsfree', handsFree ? 'on' : 'off')
+    set({ handsFree })
+  },
+  setMicPhone: (micPhone) => {
+    localStorage.setItem('jarvis.stt', micPhone ? 'phone' : 'server')
+    set({ micPhone })
+  },
   setGestures: (gestures) => set({ gestures }),
   setLooking: (looking) => set({ looking }),
   setBootNote: (bootNote) => set({ bootNote }),

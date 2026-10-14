@@ -8,6 +8,7 @@ import {
 } from '../config'
 import * as kokoro from './kokoro'
 import { caps } from './capabilities'
+import { report } from './bridge'
 
 /**
  * Speech output.
@@ -655,6 +656,7 @@ export function createSpeaker(): Speaker {
       void audio.play().catch((err) => {
         diag.failures++
         diag.lastError = String((err as Error)?.name ?? 'play-rejected')
+        report(`speech did not play: ${diag.lastError}`)
         finish()
       })
     })

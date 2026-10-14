@@ -30,6 +30,7 @@ type Frame = {
   op?: string
   args?: unknown
   id?: string
+  ok?: boolean
   ask?: string
   reason?: string
   mode?: string
@@ -105,6 +106,30 @@ export function approve(yes: boolean): void {
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: 'approve', choice: yes ? 'once' : 'deny' }))
   }
+}
+
+/** One line for the bridge log: the server cannot see a phone's console. */
+export function report(text: string): void {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'log', text }))
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', (e) => report(`error: ${e.message}`))
+  window.addEventListener('unhandledrejection', (e) => report(`rejection: ${e.reason}`))
+}
+
+/** A note from the feedback button. Resolves true once the bridge has saved it. */
+let onFeedback: ((ok: boolean) => void) | null = null
+export function sendFeedback(text: string): Promise<boolean> {
+  if (socket?.readyState !== WebSocket.OPEN) return Promise.resolve(false)
+  socket.send(JSON.stringify({ type: 'feedback', text }))
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 5000)
+    onFeedback = (ok) => {
+      clearTimeout(timer)
+      onFeedback = null
+      resolve(ok)
+    }
+  })
 }
 
 /** Tell the bridge what a blade drew, so the tool call can report a broken image. */
@@ -234,6 +259,8 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'feedback') {
+      onFeedback?.(msg.ok === true)
     } else if (msg.type === 'approval' && msg.command) {
       onApproval?.(msg.command)
     } else if (msg.type === 'ui' && msg.op) {

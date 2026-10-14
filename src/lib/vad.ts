@@ -1,3 +1,4 @@
+import { MicVAD, utils } from '@ricky0123/vad-web'
 import { getMic } from './audio'
 
 /**
@@ -6,25 +7,22 @@ import { getMic } from './audio'
  * This is the piece that makes the assistant reliable, and it exists because
  * the browser's SpeechRecognition does not. That API dies silently under
  * always-on use — Chrome throttles it, it stops firing events, and nothing you
- * can catch tells you it has gone deaf. Detecting that a human is speaking is
- * not a language problem, though; it is an energy problem, and energy on the
- * microphone signal is something we can measure ourselves, every frame, with no
- * black box that can quietly stop answering.
+ * can catch tells you it has gone deaf.
  *
- * So: a running-mean noise floor, a threshold above it, and a hysteresis gate.
- * When the signal crosses the threshold a fresh recorder starts; when it falls
- * quiet for long enough the recorder stops and hands back one self-contained
- * audio blob for the bridge to transcribe. The detection is instant and local
- * — that is what makes barge-in feel natural — and the words come back a moment
- * later from a real transcriber that cannot silently fail the way the browser
- * one did.
+ * So the Silero VAD model (@ricky0123/vad-web) runs locally on every 32 ms
+ * frame and says whether it is speech. A raw energy gate used to do this, and
+ * it ended segments on soft word endings and mid-clause breaths. When Silero
+ * hears speech end, it hands back the 16 kHz samples, padded with a little
+ * pre-roll, and they go to the bridge as one WAV file. Detection is local and
+ * fast, which is what makes barge-in feel natural; the words come back a moment
+ * later from a real transcriber.
  *
- * Hearing himself is the one hard part. The microphone picks up JARVIS's own
- * voice through the speakers, and raw energy cannot tell that from the user.
- * Two things handle it: getUserMedia is asked for echo cancellation, which
- * removes most of the playback, and while he is speaking the trigger threshold
- * is raised so the residue that leaks through does not cross it. A text check
- * after transcription is the final backstop, in voice.ts.
+ * Hearing himself is the one hard part. Silero hears JARVIS's voice through
+ * the speakers as speech too. Two things handle it: getUserMedia is asked for
+ * echo cancellation, which removes most of the playback, and while he is
+ * speaking a segment also has to beat a raised energy threshold, so the
+ * residue that leaks through is ignored. A text check after transcription is
+ * the final backstop, in voice.ts.
  */
 
 export type VadHandlers = {
@@ -44,6 +42,8 @@ export type Vad = {
    *  past echo cancellation does not register as the user talking. */
   setGuard: (on: boolean) => void
   live: () => boolean
+  /** Hold to talk: record from the press, and end the segment on release. */
+  hold: (on: boolean) => void
   /** Live internals, for the diagnostics panel. */
   meter: () => { energy: number; floor: number; threshold: number; speaking: boolean }
 }
@@ -52,30 +52,24 @@ export type Vad = {
 // Tuning
 // ---------------------------------------------------------------------------
 
-/** How far above the noise floor the signal must rise to count as speech.
+/** How far above the noise floor the signal must rise to count as loud.
  *  The floor tracks the room, so this is a ratio, not an absolute level. */
 const TRIGGER_OVER_FLOOR = 2.6
 /** While he is speaking, demand this much more, so residual echo is ignored. */
 const GUARD_BOOST = 2.4
-/** Falling back below trigger×this ends the segment. Hysteresis stops a single
- *  dip mid-word from cutting a sentence in half. */
-const RELEASE_RATIO = 0.6
 
-/** Sustained energy for this long confirms speech rather than a knock or click. */
-const START_MS = 110
 /**
- * Quiet for this long ends the SEGMENT — which is no longer the same thing as
- * ending the turn.
- *
- * It used to be both, which is why this number was impossible to set: long
- * enough not to clip someone thinking mid-sentence meant every completed
- * question also sat waiting for nothing. Deciding whether the thought is
- * actually finished now happens a layer up, on the words rather than the
- * energy (see makeAssembler in voice.ts), so this can go back to being what it
- * should always have been — a cheap "have they stopped making noise" — and the
- * shorter window gets the transcript moving sooner.
+ * No speech for this long ends the SEGMENT, not the turn (makeAssembler in
+ * voice.ts decides that on the words). Silero tells a pause from a quiet
+ * syllable, so this no longer has to cover soft word endings, only real gaps.
+ * 650 ms on raw energy cut people off mid-clause; 900 ms of no speech lets
+ * someone draw breath between clauses.
  */
-const SILENCE_MS = 650
+const SILENCE_MS = 900
+/** Speech must last this long before it counts. This is the barge-in delay. */
+const MIN_SPEECH_MS = 250
+/** Audio kept from before the detected start, so the first phoneme survives. */
+const PRE_ROLL_MS = 400
 /** Nobody speaks one segment for this long; cut it and transcribe what we have. */
 const MAX_MS = 20000
 
@@ -84,22 +78,16 @@ const MAX_MS = 20000
 const FLOOR_UP = 0.0008
 const FLOOR_DOWN = 0.02
 
-function pickMime(): string {
-  const candidates = [
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/ogg;codecs=opus',
-    'audio/mp4',
-  ]
-  for (const m of candidates) {
-    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) {
-      return m
-    }
-  }
-  return ''
-}
+/** Where the model, worklet and ONNX runtime live. `npm run vendor:vad` copies them.
+ *  A full URL, because the Vite dev server rewrites a bare path in ORT's dynamic
+ *  import() to `?import` and then refuses to serve it from public/. */
+const VAD_ASSETS = new URL('/vad/', location.href).href
+
+const toWav = (samples: Float32Array): Blob =>
+  new Blob([utils.encodeWAV(samples, 1, 16000, 1, 16)], { type: 'audio/wav' })
 
 export async function startVad(h: VadHandlers): Promise<Vad> {
+  const dead: Vad = { stop: () => {}, setGuard: () => {}, live: () => false, hold: () => {}, meter: () => ({ energy: 0, floor: 0, threshold: 0, speaking: false }) }
   let stream: MediaStream
   try {
     stream = await getMic()
@@ -109,15 +97,9 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
         ? 'Microphone access denied — voice input is unavailable.'
         : 'No microphone available.',
     )
-    return { stop: () => {}, setGuard: () => {}, live: () => false, meter: () => ({ energy: 0, floor: 0, threshold: 0, speaking: false }) }
+    return dead
   }
 
-  if (typeof MediaRecorder === 'undefined') {
-    h.onError('This browser cannot record audio — voice input is unavailable.')
-    return { stop: () => {}, setGuard: () => {}, live: () => false, meter: () => ({ energy: 0, floor: 0, threshold: 0, speaking: false }) }
-  }
-
-  const mime = pickMime()
   const ctx = new AudioContext()
   // Some browsers start an AudioContext suspended even after a gesture; resume
   // is a no-op when it is already running.
@@ -131,17 +113,17 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
 
   let stopped = false
   let guard = false
+  let held = false
   let floor = 0.01
   let smoothEnergy = 0
   let threshold = 0
 
-  // Segment state.
-  let recorder: MediaRecorder | null = null
-  let parts: Blob[] = []
-  let armedAt = 0 // energy first rose; recording may be pre-rolling
+  // Segment state. Silero owns start and end; these track what we do with it.
   let speaking = false
   let speechStartedAt = 0
-  let lastLoud = 0
+  let echo = false // started while he spoke and too quiet to be the user
+  let heldFrames: Float32Array[] | null = null // hold to talk: every frame since the press
+  let cutting = false // MAX_MS reached; waiting for the forced end
   let raf = 0
 
   const rms = (): number => {
@@ -151,53 +133,78 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
     return Math.sqrt(sum / buf.length)
   }
 
-  const startRecorder = () => {
-    parts = []
-    try {
-      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
-    } catch {
-      recorder = new MediaRecorder(stream)
-    }
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size) parts.push(e.data)
-    }
-    recorder.start()
-  }
-
-  const discardRecorder = () => {
-    if (!recorder) return
-    try {
-      recorder.ondataavailable = null
-      if (recorder.state !== 'inactive') recorder.stop()
-    } catch {
-      /* already gone */
-    }
-    recorder = null
-    parts = []
-  }
-
-  const endSegment = () => {
-    const rec = recorder
-    const startedAt = speechStartedAt
+  const finish = (samples: Float32Array) => {
+    const ms = speechStartedAt ? performance.now() - speechStartedAt : 0
     speaking = false
     speechStartedAt = 0
-    if (!rec) return
-    recorder = null
+    cutting = false
+    console.info(`[vad] end: ${Math.round(ms)}ms, ${(samples.length / 16000).toFixed(2)}s audio${held ? ' (held)' : ''}`)
+    h.onEnd(toWav(samples), ms)
+  }
 
-    const finalise = () => {
-      const type = rec.mimeType || mime || 'audio/webm'
-      const blob = new Blob(parts, { type })
-      parts = []
-      const ms = startedAt ? performance.now() - startedAt : 0
-      h.onEnd(blob, ms)
-    }
-    rec.onstop = finalise
-    try {
-      if (rec.state !== 'inactive') rec.stop()
-      else finalise()
-    } catch {
-      finalise()
-    }
+  let vad: MicVAD
+  try {
+    vad = await MicVAD.new({
+      model: 'v5',
+      baseAssetPath: VAD_ASSETS,
+      onnxWASMBasePath: VAD_ASSETS,
+      audioContext: ctx,
+      // The mic is shared (audio.ts). Never let the VAD stop its tracks.
+      getStream: async () => stream,
+      pauseStream: async () => {},
+      resumeStream: async () => stream,
+      redemptionMs: SILENCE_MS,
+      minSpeechMs: MIN_SPEECH_MS,
+      preSpeechPadMs: PRE_ROLL_MS,
+      // Pausing hands back the speech so far. MAX_MS uses that to cut a segment.
+      submitUserSpeechOnPause: true,
+      onSpeechStart: () => {
+        if (heldFrames) return
+        speaking = true
+        speechStartedAt = performance.now()
+        echo = false
+      },
+      onSpeechRealStart: () => {
+        if (heldFrames) return
+        // Silero hears his voice as speech too. While he talks, the user must
+        // also be louder than the leak past echo cancellation.
+        echo = guard && smoothEnergy < threshold
+        console.info(`[vad] start${echo ? ': ignored as echo' : ''} (energy ${smoothEnergy.toFixed(4)}, threshold ${threshold.toFixed(4)})`)
+        if (!echo) h.onStart()
+      },
+      onVADMisfire: () => {
+        if (heldFrames) return
+        console.info('[vad] misfire: speech too short')
+        speaking = false
+        speechStartedAt = 0
+      },
+      onSpeechEnd: (audio) => {
+        if (heldFrames || !speaking) return
+        if (echo) {
+          speaking = false
+          speechStartedAt = 0
+          return
+        }
+        finish(audio)
+      },
+      onFrameProcessed: (_probs, frame) => {
+        if (heldFrames) heldFrames.push(frame.slice())
+        else if (speaking && !cutting && performance.now() - speechStartedAt >= MAX_MS) {
+          cutting = true
+          void vad.pause().then(() => {
+            cutting = false
+            return vad.start()
+          })
+        }
+      },
+    })
+    await vad.start()
+  } catch (err) {
+    console.error('[vad] Silero failed to load: ' + String((err as Error)?.stack ?? err))
+    source.disconnect()
+    void ctx.close()
+    h.onError('Voice detection failed to load — voice input is unavailable.')
+    return dead
   }
 
   const tick = () => {
@@ -209,45 +216,12 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
     h.onLevel(Math.min(1, smoothEnergy * 12))
 
     // Adapt the floor only when we are confident this is not speech.
-    if (!speaking && armedAt === 0) {
+    if (!speaking) {
       const rate = smoothEnergy > floor ? FLOOR_UP : FLOOR_DOWN
       floor += (smoothEnergy - floor) * rate
       floor = Math.max(floor, 0.0015)
     }
-
     threshold = floor * TRIGGER_OVER_FLOOR * (guard ? GUARD_BOOST : 1)
-    const release = threshold * RELEASE_RATIO
-    const now = performance.now()
-
-    if (!speaking) {
-      if (smoothEnergy > threshold) {
-        if (armedAt === 0) {
-          // Onset: start recording immediately so the first phoneme is captured,
-          // before we have even confirmed this is speech. If it turns out to be
-          // a blip, the recorder is discarded and nothing was lost.
-          armedAt = now
-          startRecorder()
-        } else if (now - armedAt >= START_MS) {
-          // Confirmed. This is the moment barge-in fires.
-          speaking = true
-          speechStartedAt = armedAt
-          lastLoud = now
-          h.onStart()
-        }
-      } else if (armedAt !== 0) {
-        // Rose and fell without confirming — a knock, a click, a lip smack.
-        armedAt = 0
-        discardRecorder()
-      }
-    } else {
-      if (smoothEnergy > release) lastLoud = now
-      const quietFor = now - lastLoud
-      const runFor = now - speechStartedAt
-      if (quietFor >= SILENCE_MS || runFor >= MAX_MS) {
-        armedAt = 0
-        endSegment()
-      }
-    }
   }
 
   tick()
@@ -255,8 +229,9 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
   return {
     stop: () => {
       stopped = true
+      speaking = false // destroy submits the open segment; drop it
       cancelAnimationFrame(raf)
-      discardRecorder()
+      void vad.destroy()
       try {
         source.disconnect()
         void ctx.close()
@@ -268,6 +243,24 @@ export async function startVad(h: VadHandlers): Promise<Vad> {
       guard = on
     },
     live: () => !stopped,
+    hold: (on) => {
+      held = on
+      if (on) {
+        heldFrames = []
+        if (!speaking) speechStartedAt = performance.now()
+        speaking = true
+        echo = false
+      } else if (heldFrames) {
+        const frames = heldFrames
+        heldFrames = null
+        const all = new Float32Array(frames.reduce((n, f) => n + f.length, 0))
+        frames.reduce((at, f) => (all.set(f, at), at + f.length), 0)
+        finish(all)
+        // Whatever Silero buffered during the hold was just sent. finish() set
+        // speaking false, so the segment this pause submits is dropped.
+        void vad.pause().then(() => vad.start())
+      }
+    },
     meter: () => ({ energy: smoothEnergy, floor, threshold, speaking }),
   }
 }

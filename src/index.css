@@ -319,17 +319,6 @@ body::after {
   text-align: center;
 }
 
-.hud-bottom {
-  position: absolute;
-  bottom: 44px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 9px;
-  opacity: 0.38;
-  letter-spacing: 0.2em;
-}
-
 kbd {
   font-family: 'JetBrains Mono', monospace;
   border: 1px solid currentColor;
@@ -1912,8 +1901,58 @@ kbd {
   display: flex;
   gap: 10px;
 }
-.ask input,
-.ask-talk {
+
+/* Hold to talk: every free part of the screen, under the HUD, so a blade in front takes its own presses. */
+.hold {
+  position: fixed;
+  z-index: 3;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.hold:focus-visible { outline: 2px solid #5fdcff; }
+
+/* Opened by a press on the name, top left. */
+.brand {
+  pointer-events: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.settings {
+  pointer-events: auto;
+  position: absolute;
+  /* In front of the blades. */
+  z-index: 90;
+  top: 100%;
+  left: 92px;
+  margin-top: 12px;
+  width: min(86vw, 340px);
+  padding: 6px 14px;
+  background: rgba(4, 16, 26, 0.92);
+  border: 1px solid rgba(95, 220, 255, 0.35);
+  border-radius: 10px;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 15px;
+  color: #cfe9ee;
+}
+.settings label { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; }
+.settings label + label { border-top: 1px solid rgba(95, 220, 255, 0.15); }
+.settings input { width: 22px; height: 22px; margin: 0; accent-color: #5fdcff; flex: none; }
+.settings small { display: block; margin-top: 3px; font-size: 12px; opacity: 0.6; }
+.ask input {
   font: inherit;
   /* 16px stops iOS from zooming the page when the field takes focus. */
   font-size: 16px;
@@ -1926,15 +1965,7 @@ kbd {
 }
 .ask input { flex: 1; min-width: 0; }
 .ask input::placeholder { color: rgba(207, 233, 238, 0.4); }
-.ask-talk {
-  min-width: 108px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #5fdcff;
-  touch-action: manipulation;
-}
-.ask input:focus-visible,
-.ask-talk:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
+.ask input:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
 
 /* Above everything: a flagged command waits here for a yes or no. */
 .approval {
@@ -1968,11 +1999,84 @@ kbd {
 .approval button:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
 .approval small { display: block; margin-top: 10px; opacity: 0.6; }
 
+/* Feedback: a faint button in the lower right, above the hold area. */
+.fb-btn {
+  position: fixed;
+  z-index: 6;
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: #cfe9ee;
+  background: rgba(4, 16, 26, 0.5);
+  border: 1px solid rgba(95, 220, 255, 0.25);
+  border-radius: 50%;
+  opacity: 0.45;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fb-btn:hover, .fb-btn:focus-visible { opacity: 1; }
+.fb-btn:focus-visible { outline: 2px solid #5fdcff; outline-offset: 2px; }
+.fb {
+  position: fixed;
+  z-index: 7;
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: min(92vw, 360px);
+  padding: 16px;
+  color: #cfe9ee;
+  background: rgba(4, 16, 26, 0.94);
+  border: 1px solid rgba(95, 220, 255, 0.35);
+  border-radius: 14px;
+}
+.fb p { margin: 0 0 10px; letter-spacing: 0.14em; text-transform: uppercase; font-size: 11px; opacity: 0.7; }
+.fb textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  /* 16px stops iOS from zooming the page when the field takes focus. */
+  font-size: 16px;
+  color: #cfe9ee;
+  background: rgba(4, 16, 26, 0.72);
+  border: 1px solid rgba(95, 220, 255, 0.35);
+  border-radius: 8px;
+  padding: 10px;
+  resize: vertical;
+}
+.fb small { display: block; margin-top: 8px; opacity: 0.7; }
+.fb div { display: flex; gap: 10px; margin-top: 12px; }
+.fb button {
+  flex: 1;
+  min-height: 44px;
+  font: inherit;
+  font-size: 15px;
+  color: #cfe9ee;
+  background: transparent;
+  border: 1px solid rgba(95, 220, 255, 0.35);
+  border-radius: 999px;
+}
+.fb .fb-send { color: #04101a; background: #5fdcff; border-color: #5fdcff; }
+
 /* Phone: the side rails and the key hints make no sense on a touch screen. */
 @media (max-width: 600px) {
-  .rail, .hud-bottom, .brand-sub { display: none; }
+  .rail, .brand-sub, .suggest { display: none; }
   .hud-top { padding: 0 16px; padding-top: env(safe-area-inset-top); }
+  .brand-mark { font-size: 15px; letter-spacing: 0.3em; }
+  .status { max-width: 46vw; text-align: right; font-size: 9px; }
+  /* One stack above the field: the transcript, or the words being heard, never both. */
   .log { width: 92vw; bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .log-line:nth-last-child(n + 3) { display: none; }
+  .log-text { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+  .caption { bottom: calc(84px + env(safe-area-inset-bottom)); max-width: 92vw; width: 92vw; }
+  .hud:has(.caption) .log { visibility: hidden; }
+  .settings { left: 16px; }
+  .error { bottom: auto; top: calc(84px + env(safe-area-inset-top)); max-width: 92vw; }
   /* Below the brand line, which it covered at this width. */
   .tool-badge { top: calc(104px + env(safe-area-inset-top)); }
+  /* Room for the feedback button to the right of the field. */
+  .ask { width: calc(92vw - 46px); transform: translateX(calc(-50% - 23px)); }
+  .fb-btn { bottom: calc(22px + env(safe-area-inset-bottom)); }
 }

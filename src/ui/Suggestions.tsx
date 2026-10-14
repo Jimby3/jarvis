@@ -12,16 +12,12 @@ import { useStore } from '../store'
  * Each line is phrased the way you'd actually say it, not as a feature name.
  */
 const EXAMPLES = [
-  'what happened in AI this week',
-  'generate an image of the Mark Seven suit',
-  'take a screenshot of my phone',
-  "what's on my calendar tomorrow",
-  'search for the best coffee near me',
-  'read me the top story on Hacker News',
-  'open my GitHub notifications',
-  "summarise what's in my inbox",
-  'find me a loading animation',
-  "what's the weather looking like",
+  'how is the server doing',
+  "what's for dinner this week",
+  'how are my paper portfolios',
+  'any new email from work',
+  'when is my next trip',
+  'restart the Minecraft server',
 ]
 
 const ROTATE_MS = 4200
@@ -52,7 +48,7 @@ export function Suggestions() {
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.35 }}
         >
-          “hey jarvis, {EXAMPLES[i]}”
+          “{EXAMPLES[i]}”
         </motion.span>
       </AnimatePresence>
     </div>

@@ -154,11 +154,13 @@ export function Hud() {
   const connected = useStore((s) => s.connected)
   const error = useStore((s) => s.error)
   const level = useStore((s) => s.level)
-  const voice = useStore((s) => s.voice)
   const bootNote = useStore((s) => s.bootNote)
   const gestures = useStore((s) => s.gestures)
   const looking = useStore((s) => s.looking)
   const ui = useStore((s) => s.ui)
+  const handsFree = useStore((s) => s.handsFree)
+  const micPhone = useStore((s) => s.micPhone)
+  const [settings, setSettings] = useState(false)
 
   // accentFor folds JARVIS's overrides in over the phase colour, so one
   // variable on the root carries a theme change into every .hud-* rule without
@@ -189,9 +191,41 @@ export function Hud() {
 
       <header className="hud-top">
         {ui.chrome.brand && (
-          <div className="brand">
+          <button
+            type="button"
+            className="brand"
+            aria-expanded={settings}
+            aria-label="Settings"
+            onClick={() => setSettings(!settings)}
+          >
             <span className="brand-mark">J.A.R.V.I.S.</span>
             <span className="brand-sub">Just A Rather Very Intelligent System</span>
+          </button>
+        )}
+        {settings && (
+          <div className="settings">
+            <label>
+              <input
+                type="checkbox"
+                checked={handsFree}
+                onChange={(e) => useStore.getState().setHandsFree(e.target.checked)}
+              />
+              <span>
+                Hands-free
+                <small>Say "Hey Jarvis". The microphone stays open. For the car.</small>
+              </span>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={micPhone}
+                onChange={(e) => useStore.getState().setMicPhone(e.target.checked)}
+              />
+              <span>
+                Phone speech recognition
+                <small>The phone turns speech into text, not the server. Experimental.</small>
+              </span>
+            </label>
           </div>
         )}
 
@@ -202,7 +236,11 @@ export function Hud() {
                 the right thing to show during boot — as a general fallback a
                 note that never got cleared (a stuck 'voice 97%') sits over
                 LISTENING and PROCESSING for the rest of the session. */}
-            {phase === 'boot' && bootNote ? bootNote : statusText[phase]}
+            {phase === 'boot' && bootNote
+              ? bootNote
+              : phase === 'dormant' && !handsFree
+                ? 'STANDBY — HOLD OR SPACE TO TALK'
+                : statusText[phase]}
           </span>
         </div>
       </header>
@@ -309,18 +347,6 @@ export function Hud() {
       {ui.chrome.suggestions && <Suggestions />}
 
       {error && <div className="error">{error}</div>}
-
-      <footer className="hud-bottom">
-        <span className="hint">
-          say <b>“hey jarvis”</b> · <kbd>Space</kbd> to talk
-          {voice && (
-            <>
-              {' · '}
-              <kbd>V</kbd> voice: {voice.replace(/\(.*?\)/g, '').trim()}
-            </>
-          )}
-        </span>
-      </footer>
 
       {/* Last, so a flash or a tear reads as being on the glass rather than
           underneath the chrome. It is pointer-events: none and unmounts the

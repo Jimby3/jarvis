@@ -15,7 +15,7 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { createBrain } from './brain.mjs'
 import { homedir, tmpdir } from 'node:os'
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
@@ -95,6 +95,8 @@ const loginAllowed = (req) => req.headers['tailscale-user-login'] === ALLOWED_LO
 // Local speech: Kokoro speaks, and jarvis-web holds the Faster-Whisper model.
 const KOKORO_URL = process.env.KOKORO_URL ?? 'http://127.0.0.1:8880/v1/audio/speech'
 const VOICE = process.env.JARVIS_VOICE ?? 'bm_daniel'
+// 1.0 sounds slow. Kokoro keeps pauses fixed, so 1.25 is about 15% shorter.
+const SPEED = Number(process.env.JARVIS_SPEED ?? 1.25)
 const STT_URL = process.env.JARVIS_STT_URL ?? 'http://127.0.0.1:8790/stt'
 
 // Hermes reaches the HUD tools here. This port is never published.
@@ -103,6 +105,13 @@ const MCP_PORT = Number(process.env.JARVIS_MCP_PORT ?? 8788)
 // The persona is ~/.hermes/SOUL.md. This adds only what the HUD needs.
 const HUD_NOTE = `This is a voice call through the JARVIS heads-up display. Your
 reply is spoken aloud: one to three plain sentences, no lists, no markdown.
+
+Your voice: the page turns your reply text into speech and plays it on sir's
+phone. You do have a voice, and a reply has no length limit. You cannot hear it,
+and you cannot see whether it played. When sir says he cannot hear you or that
+you were cut off, never guess a cause and never invent a limit. Say that you
+cannot observe the phone's audio, then hand the fault to Claude Code with
+\`delegate_start\`, folder /home/jimby/services/jarvis, with his exact words.
 
 The blades — the ONLY surface:
 - Everything you show goes on a blade. There is nowhere else. \`blade\` opens
@@ -147,7 +156,7 @@ The interface itself:
 
 const DIST = resolvePath(import.meta.dirname, '../dist')
 const STATIC_TYPES = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png',
   '.ico': 'image/x-icon', '.wasm': 'application/wasm', '.woff2': 'font/woff2',
   '.webmanifest': 'application/manifest+json', '.mp3': 'audio/mpeg',
@@ -542,6 +551,7 @@ const handleRequest = async (req, res) => {
           // Markdown is not speech.
           input: text.replace(/[*`#]/g, ''),
           response_format: 'mp3',
+          speed: SPEED,
           // Kokoro peaks near -8 dB, which is quiet next to other phone audio.
           volume_multiplier: 2,
         }),
@@ -782,6 +792,7 @@ function briefBlade() {
 }
 
 const TASK_DIR = join(homedir(), '.hermes/jarvis/tasks')
+const FEEDBACK_FILE = join(homedir(), '.hermes/jarvis/feedback.jsonl')
 // Stopped tasks that were shown already, as id:stop time.
 const told = new Set()
 
@@ -871,7 +882,22 @@ wss.on('connection', (socket) => {
         : ''
       brain.ask(taskNote + msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
-    if (msg.type === 'interrupt') brain.interrupt()
+    if (msg.type === 'log') console.log('[page]', String(msg.text).slice(0, 300))
+    if (msg.type === 'feedback' && typeof msg.text === 'string' && msg.text.trim()) {
+      // One JSON line per note, from the feedback button on the HUD.
+      const note = { at: new Date().toISOString(), text: msg.text.trim().slice(0, 4000) }
+      try {
+        appendFileSync(FEEDBACK_FILE, JSON.stringify(note) + '\n')
+        send({ type: 'feedback', ok: true })
+      } catch (err) {
+        console.error('[jarvis] feedback not saved:', err)
+        send({ type: 'feedback', ok: false })
+      }
+    }
+    if (msg.type === 'interrupt') {
+      console.log('[jarvis] interrupt from the page')
+      brain.interrupt()
+    }
     if (msg.type === 'shown' && drawn.has(msg.id)) {
       const failed = Array.isArray(msg.failed) ? msg.failed.map(String) : []
       const images = Number(msg.images) || 0

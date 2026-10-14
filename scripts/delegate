@@ -52,8 +52,9 @@ Jimmy is not here. If you need a decision from him, do not guess: write the ques
     echo "Task: $(cat "$d/task")"
     echo "Folder: $(cat "$d/dir")"
     echo "State: $(state "$d")"
-    [ -s "$d/question.md" ] && { echo "Question:"; cat "$d/question.md"; }
-    [ -e "$d/done" ] && { echo "Result:"; field "$d/result.json" result; cat "$d/error.log"; }
+    # "if", not "&&": a false test on the last line would fail the whole command.
+    if [ -s "$d/question.md" ]; then echo "Question:"; cat "$d/question.md"; fi
+    if [ -e "$d/done" ]; then echo "Result:"; field "$d/result.json" result; cat "$d/error.log"; fi
     ;;
   answer)
     d="$ROOT/$2"

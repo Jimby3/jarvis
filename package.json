@@ -11,6 +11,9 @@
   "scripts": {
     "start": "node scripts/start.mjs",
     "dev": "vite",
+    "vendor:vad": "mkdir -p public/vad && cp node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx node_modules/@ricky0123/vad-web/dist/vad.worklet.bundle.min.js node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm public/vad/",
+    "predev": "npm run vendor:vad",
+    "prebuild": "npm run vendor:vad",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
@@ -27,6 +30,7 @@
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.7.0",
     "@react-three/postprocessing": "^3.0.4",
+    "@ricky0123/vad-web": "^0.0.31",
     "dompurify": "^3.4.12",
     "framer-motion": "^12.43.0",
     "kokoro-js": "^1.2.1",

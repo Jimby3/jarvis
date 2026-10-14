@@ -94,6 +94,8 @@ function decide(name, input) {
   if (server === 'alpaca') return tool.startsWith('get_') ? 'allow' : 'deny'
   if (server === 'trek') return TREK_BLOCKED.test(tool) ? 'deny' : 'allow'
   if (server === 'mealie') return tool.includes('delete') ? 'deny' : 'allow'
+  // A server this file did not start, such as a claude.ai connector.
+  if (server) return 'deny'
   if (name === 'Bash') return bashOnlyReads(String(input?.command ?? '')) ? 'allow' : 'ask'
   if (['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch'].includes(name)) return 'allow'
   return 'ask'
@@ -149,10 +151,17 @@ export function createBrain(hud, note, emit) {
       options: {
         mcpServers: { ...remoteServers(), ...hud },
         // The persona is read at each session start, so an edit shows the next day or after a restart.
-        systemPrompt: readFileSync(join(homedir(), '.hermes/SOUL.md'), 'utf8') + '\n\n' + note,
+        systemPrompt: [
+          readFileSync(join(homedir(), '.hermes/SOUL.md'), 'utf8'),
+          note,
+          'The map of this server, /home/jimby/CLAUDE.md:\n\n' + readFileSync(join(homedir(), 'CLAUDE.md'), 'utf8'),
+        ].join('\n\n'),
         cwd: homedir(),
         // No settings files: this bridge is the only authority on permissions.
         settingSources: [],
+        // Only the servers above. The account's claude.ai connectors stay out.
+        strictMcpConfig: true,
+        env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' },
         model: MODEL,
         thinking: { type: 'disabled' },
         // Jarvis reads. Every change goes to Claude Code through delegate_start.
