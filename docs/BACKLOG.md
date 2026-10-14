@@ -65,6 +65,17 @@ ran 21 minutes with no progress shown. A crash still reads "done"; a reboot leav
 25. Try Sonnet for the brain's dispatch decisions (default is `haiku`, `bridge/brain.mjs`).
 26. Evaluate rats once a readable zip arrives (the 2026-10-13 Discord upload is encrypted).
 
+**Work items (Jimmy, 2026-10-14):** a task system for his own work, not only Claude tasks.
+- Source of truth: GitHub issues in each project's repo (`Jimby3/jarvis`, `Jimby3/tandem`,
+  `Jimby3/wsl-workspace`, `Jimby3/Scrollkeeper`). Items with no repo go to `wsl-workspace`.
+  `discord-hub` and `jarvis-web` have no remote yet.
+- Jarvis adds items by voice. Brain dump: one ramble becomes several issues.
+- Projects: each item has a project (repo, plus a `project:<name>` label in `wsl-workspace`).
+- Auto-start: only issues labeled `auto`. One task at a time. The task works on a branch,
+  pushes it, and opens a PR that closes the issue. Jimmy merges. This is the only push
+  allowed: task branches, never `main`/`hermes`, and never the `origin` remote of jarvis.
+- Not wanted: priority, due dates, subtasks.
+
 **Decisions (Jimmy, 2026-10-14, after the RATS write-up):**
 - Storage: folders + `meta.json`. State is worked out each time (systemd unit + transcript +
   result), not stored, so there is little to keep. SQLite only if the board needs queries.
