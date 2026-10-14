@@ -14,6 +14,7 @@ export type TurnEvent = { id: string; ev: string; at: number; ms: number; text?:
 let hearing = ''
 let answering = ''
 const recent: TurnEvent[] = []
+if (typeof window !== 'undefined') (window as unknown as Record<string, unknown>).__turns = recent
 
 const newId = () => new Date().toISOString().slice(11, 23).replace(/[:.]/g, '')
 
