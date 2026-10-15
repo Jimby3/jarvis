@@ -49,8 +49,8 @@ Built from Jimmy's answers to the RATS comparison. Decisions are in `docs/BACKLO
   the transcript, one task per folder (queue), stop, answers resume the same session, cost.
   Each task end posts to Discord `#jarvis` (`scripts/notify`, LifeBot token).
   Check: `bash scripts/test-delegate.sh`.
-- `scripts/items`: work items are GitHub issues (jarvis, tandem, Scrollkeeper, wsl-workspace
-  with a `project:<name>` label). Brain tools `items_*`; a brain dump becomes several issues.
+- `scripts/items`: work items are GitHub issues in the one master repo `Jimby3/backlog`,
+  each with a `project/<name>` label (changed 2026-10-14). Brain tools `items_*`; a brain dump becomes several issues.
 - `board` brain tool: sticky blade with tasks and items; tap buttons Show, Stop, Start.
 - `scripts/autostart.mjs`, `jarvis-autostart.timer` (user unit, 5 min): the oldest open issue
   labelled `auto` becomes a task in a worktree under `~/.hermes/jarvis/worktrees`, branch

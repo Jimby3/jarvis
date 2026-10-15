@@ -66,11 +66,11 @@ ran 21 minutes with no progress shown. A crash still reads "done"; a reboot leav
 26. Evaluate rats once a readable zip arrives (the 2026-10-13 Discord upload is encrypted).
 
 **Work items (Jimmy, 2026-10-14):** a task system for his own work, not only Claude tasks.
-- Source of truth: GitHub issues in each project's repo (`Jimby3/jarvis`, `Jimby3/tandem`,
-  `Jimby3/wsl-workspace`, `Jimby3/Scrollkeeper`). Items with no repo go to `wsl-workspace`.
-  `discord-hub` and `jarvis-web` have no remote yet.
+- Source of truth: GitHub issues in the one master repo `Jimby3/backlog` (Jimmy's choice,
+  2026-10-14). Ideas (`type/idea`) live there too; `items list` hides them.
 - Jarvis adds items by voice. Brain dump: one ramble becomes several issues.
-- Projects: each item has a project (repo, plus a `project:<name>` label in `wsl-workspace`).
+- Projects: each item has a `project/<name>` label. Autostart maps it to a checkout
+  (`CHECKOUT` in `scripts/autostart.mjs`); any other project works in `wsl-workspace`.
 - Auto-start: only issues labeled `auto`. One task at a time. The task works on a branch,
   pushes it, and opens a PR that closes the issue. Jimmy merges. This is the only push
   allowed: task branches, never `main`/`hermes`, and never the `origin` remote of jarvis.

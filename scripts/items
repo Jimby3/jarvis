@@ -1,24 +1,14 @@
 #!/usr/bin/env bash
-# Jimmy's work items, as GitHub issues in each project's repo.
-#   items add <project> <title> [body]   open an issue, print its ref (jarvis#12)
-#   items list [project]                 open items: ref, title, labels
+# Jimmy's work items, as GitHub issues in the one master repo Jimby3/backlog.
+#   items add <project> <title> [body]   open an issue, print its ref (backlog#12)
+#   items list [project]                 open items, not ideas: ref, title, labels
 #   items show <ref>                     title, labels and body of one item
 #   items close <ref> [comment]          close an item
 #   items auto <ref>                     label it "auto": Jarvis may start a Claude task for it
-# A project with no repo of its own goes to wsl-workspace with a "project:<name>" label.
+# Each item has a "project/<name>" label. Old refs in other repos (jarvis#3) still work.
 set -euo pipefail
 OWNER=Jimby3
-DEFAULT=wsl-workspace
-
-# repo <project>: the repo for a project name.
-repo() {
-  case "${1,,}" in
-    jarvis|hud) echo jarvis ;;
-    tandem) echo tandem ;;
-    scrollkeeper|discord-transcriber|transcriber) echo Scrollkeeper ;;
-    *) echo "$DEFAULT" ;;
-  esac
-}
+DEFAULT=backlog
 
 # ref <repo#n> -> "repo n"; a bare number means the default repo.
 split() {
@@ -27,24 +17,16 @@ split() {
 
 case "${1:-}" in
   add)
-    project=${2,,}; r=$(repo "$project"); labels=()
-    if [ "$r" = "$DEFAULT" ]; then
-      gh label create "project:$project" -R "$OWNER/$r" --color c5def5 --force > /dev/null
-      labels=(--label "project:$project")
-    fi
-    url=$(gh issue create -R "$OWNER/$r" --title "$3" --body "${4:-Added by Jarvis.}" "${labels[@]}")
-    echo "$r#${url##*/}"
+    label="project/${2,,}"
+    gh label create "$label" -R "$OWNER/$DEFAULT" --color d4af37 --force > /dev/null
+    url=$(gh issue create -R "$OWNER/$DEFAULT" --title "$3" --body "${4:-Added by Jarvis.}" --label "$label")
+    echo "$DEFAULT#${url##*/}"
     ;;
   list)
-    repos=(jarvis tandem Scrollkeeper "$DEFAULT"); filter=()
-    if [ -n "${2:-}" ]; then
-      repos=("$(repo "$2")")
-      [ "${repos[0]}" = "$DEFAULT" ] && filter=(--label "project:${2,,}")
-    fi
-    for r in "${repos[@]}"; do
-      gh issue list -R "$OWNER/$r" --state open --limit 50 "${filter[@]}" \
-        --json number,title,labels --jq ".[] | \"$r#\(.number)  \(.title)  [\(.labels | map(.name) | join(\", \"))]\""
-    done
+    filter=(--search "-label:type/idea")
+    [ -n "${2:-}" ] && filter+=(--label "project/${2,,}")
+    gh issue list -R "$OWNER/$DEFAULT" --state open --limit 50 "${filter[@]}" \
+      --json number,title,labels --jq ".[] | \"$DEFAULT#\(.number)  \(.title)  [\(.labels | map(.name) | join(\", \"))]\""
     ;;
   show)
     read -r r n <<<"$(split "$2")"

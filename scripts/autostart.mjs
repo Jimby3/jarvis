@@ -15,10 +15,14 @@ const ROOT = process.env.DELEGATE_ROOT ?? join(HOME, '.hermes/jarvis/tasks')
 const DELEGATE = new URL('./delegate', import.meta.url).pathname
 const TREES = join(HOME, '.hermes/jarvis/worktrees')
 const OWNER = 'Jimby3'
-// GitHub repo -> local checkout. Items in wsl-workspace with one of these project labels
-// belong to a folder with no GitHub remote.
-const CHECKOUT = { jarvis: 'services/jarvis', tandem: 'code/tandem', Scrollkeeper: 'services/discord-transcriber', 'wsl-workspace': 'personal/wsl-workspace' }
-const LOCAL = { 'discord-hub': 'services/discord-hub', 'jarvis-web': 'services/jarvis-web' }
+// Items live in one repo. Their project/<name> label picks the local checkout.
+// Any other project (lawn, trips, finance, ...) works in wsl-workspace.
+const ITEMS = 'backlog'
+const CHECKOUT = {
+  jarvis: 'services/jarvis', hud: 'services/jarvis', tandem: 'code/tandem',
+  scrollkeeper: 'services/discord-transcriber', 'discord-transcriber': 'services/discord-transcriber',
+  'discord-hub': 'services/discord-hub', 'jarvis-web': 'services/jarvis-web', 'claude-improvement': 'code/claude-improvement',
+}
 
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', ...opts }).trim()
 const gh = (...args) => run('gh', args)
@@ -26,7 +30,8 @@ const git = (dir, ...args) => run('git', ['-C', dir, ...args])
 const read = (d, f) => (existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8').trim() : '')
 const state = (id) => run(DELEGATE, ['list']).split('\n').find((l) => l.startsWith(`${id} `))?.split(/\s+/)[1]
 
-const tasks = readdirSync(ROOT).map((id) => ({ id, dir: join(ROOT, id) })).filter((t) => existsSync(join(t.dir, 'issue')))
+// An old id (1014-151107) is a link to the renamed folder: skip it.
+const tasks = readdirSync(ROOT, { withFileTypes: true }).filter((e) => e.isDirectory()).map(({ name: id }) => ({ id, dir: join(ROOT, id) })).filter((t) => existsSync(join(t.dir, 'issue')))
 
 // 1. Report every auto task that ended.
 for (const t of tasks) {
@@ -80,18 +85,15 @@ for (const t of tasks) {
 // 3. One auto task at a time.
 if (tasks.some((t) => ['running', 'queued', 'question'].includes(state(t.id)) && !existsSync(join(t.dir, 'reported')))) process.exit(0)
 const tried = new Set(tasks.map((t) => read(t.dir, 'issue')))
-const next = Object.keys(CHECKOUT)
-  .flatMap((repo) =>
-    JSON.parse(gh('issue', 'list', '-R', `${OWNER}/${repo}`, '--state', 'open', '--label', 'auto', '--json', 'number,title,body,labels,createdAt'))
-      .map((i) => ({ ...i, repo, ref: `${repo}#${i.number}` })),
-  )
+const next = JSON.parse(gh('issue', 'list', '-R', `${OWNER}/${ITEMS}`, '--state', 'open', '--label', 'auto', '--json', 'number,title,body,labels,createdAt'))
+  .map((i) => ({ ...i, repo: ITEMS, ref: `${ITEMS}#${i.number}` }))
   .filter((i) => !tried.has(i.ref)) // a failed item is not retried on its own
   .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
 if (!next) process.exit(0)
 
 // 4. A worktree on branch task-<n>, then the task.
-const project = next.labels.map((l) => l.name).find((l) => l.startsWith('project:'))?.slice(8)
-const checkout = join(HOME, (next.repo === 'wsl-workspace' && LOCAL[project]) || CHECKOUT[next.repo])
+const project = next.labels.map((l) => l.name).find((l) => l.startsWith('project/'))?.slice(8)
+const checkout = join(HOME, CHECKOUT[project] ?? 'personal/wsl-workspace')
 const remote = git(checkout, 'remote', '-v').split('\n').find((l) => l.includes(`github.com`) && l.includes(`${OWNER}/`) && l.endsWith('(push)'))?.split('\t')[0] ?? ''
 const repo = remote ? git(checkout, 'remote', 'get-url', remote).match(/\/([^/]+?)(\.git)?$/)[1] : ''
 const baseBranch = git(checkout, 'branch', '--show-current')
@@ -111,7 +113,7 @@ ${next.body || '(no detail)'}
 You are in a git worktree on branch ${branch}. Do the work and commit it on this branch.
 Do not push, do not switch branches, and do not touch other checkouts. Jarvis opens the PR.`
 const out = run(DELEGATE, ['start', tree, brief])
-const id = out.match(/\d{4}-\d{6}/)[0]
+const id = out.match(/^(?:started|queued) ([a-z]+-\d+)/)[1]
 writeFileSync(join(ROOT, id, 'issue'), next.ref + '\n')
 writeFileSync(join(ROOT, id, 'auto.json'), JSON.stringify({ repo, remote, base, baseBranch, branch, title: next.title }) + '\n')
 gh('issue', 'comment', String(next.number), '-R', `${OWNER}/${next.repo}`, '--body', `Jarvis started task ${id} on branch \`${branch}\`.`)

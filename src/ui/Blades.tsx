@@ -273,6 +273,43 @@ function tap(bladeId: string, b: HTMLButtonElement) {
 
 /* -------------------------------------------------------------------- card */
 
+/**
+ * New blades open small at a random spot, clear of the reactor where the
+ * screen allows. Values are fractions of the free space in the stack.
+ */
+const spots = new Map<string, { fx: number; fy: number }>()
+/** Fixed per blade id, so a blade keeps its spot when Expand remounts it. */
+function spotOf(id: string) {
+  if (!spots.has(id)) spots.set(id, randomSpot())
+  return spots.get(id)!
+}
+function randomSpot() {
+  // Mirrors .blades-stack: 12px top and sides, 76px bottom, 500x400 blade.
+  const W = innerWidth - 24
+  const H = innerHeight - 88
+  const w = Math.min(500, W)
+  const h = Math.min(400, H)
+  // The reactor core, a little above centre (see .instruments), in stack px.
+  const cx = innerWidth / 2 - 12
+  const cy = innerHeight * 0.48 - 12
+  const r = Math.min(innerWidth, innerHeight) * 0.2
+  /** How far the blade edge is from the core edge. Negative means overlap. */
+  const gap = ({ fx, fy }: { fx: number; fy: number }) => {
+    const x = fx * (W - w)
+    const y = fy * (H - h)
+    const nx = Math.max(x, Math.min(cx, x + w))
+    const ny = Math.max(y, Math.min(cy, y + h))
+    return Math.hypot(cx - nx, cy - ny) - r
+  }
+  // Take the first clear spot; on a small screen, the least bad of 40.
+  let best = { fx: Math.random(), fy: Math.random() }
+  for (let i = 0; i < 40 && gap(best) < 0; i++) {
+    const next = { fx: Math.random(), fy: Math.random() }
+    if (gap(next) > gap(best)) best = next
+  }
+  return best
+}
+
 function Card({
   blade,
   depth,
@@ -295,6 +332,10 @@ function Card({
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   /** Where the user has dragged it, relative to its slot. */
   const [pos, setPos] = useState({ x: 0, y: 0 })
+  const spot = spotOf(blade.id)
+  // Blades behind drift toward the middle of the screen, never off its edge.
+  const dx = spot.fx > 0.5 ? -15 : 15
+  const dy = spot.fy < 0.5 ? 13 : -13
   const shell = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
 
@@ -547,14 +588,25 @@ function Card({
       initial={{ opacity: 0, y: 26, scale: 0.96, filter: 'blur(6px)' }}
       animate={{
         opacity: expanded || depth === 0 ? 1 : Math.max(0.3, 1 - depth * 0.24),
-        y: expanded ? 0 : depth * -13,
-        x: expanded ? 0 : depth * 15,
+        y: expanded ? 0 : depth * dy,
+        x: expanded ? 0 : depth * dx,
         scale: expanded ? 1 : 1 - depth * 0.035,
         filter: depth === 0 || expanded ? 'blur(0px)' : `blur(${depth * 0.7}px)`,
       }}
       exit={{ opacity: 0, y: 18, filter: 'blur(8px)', transition: { duration: 0.28 } }}
       transition={{ type: 'spring', stiffness: 260, damping: 30 }}
-      style={{ zIndex: expanded ? 60 : 40 - depth }}
+      style={{
+        zIndex: expanded ? 60 : 40 - depth,
+        ...(expanded
+          ? null
+          : {
+              placeItems: 'start',
+              transformOrigin: `${spot.fx * 100}% ${spot.fy * 100}%`,
+              '--fx': spot.fx,
+              '--fy': spot.fy,
+            }),
+      }}
+      data-spot={expanded ? undefined : ''}
     >
       <motion.section
         ref={shell}

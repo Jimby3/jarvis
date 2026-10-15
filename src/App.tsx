@@ -5,6 +5,7 @@ import { Boot } from './ui/Boot'
 import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
 import { Feedback } from './ui/Feedback'
+import { Tasks } from './ui/Tasks'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { report } from './lib/bridge'
@@ -870,6 +871,7 @@ export default function App() {
         </form>
       )}
       {phase !== 'offline' && phase !== 'boot' && <Feedback />}
+      {phase !== 'offline' && phase !== 'boot' && <Tasks />}
     </>
   )
 }

@@ -40,6 +40,7 @@ type Frame = {
   seconds?: number
   when?: string
   servers?: Array<string | { name?: string }>
+  tasks?: TaskRow[]
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -86,6 +87,22 @@ export type CaptureResult = { data?: string; mimeType?: string; error?: string }
 let onCapture: ((req: CaptureRequest) => Promise<CaptureResult>) | null = null
 export function watchCapture(fn: (req: CaptureRequest) => Promise<CaptureResult>) {
   onCapture = fn
+}
+
+/** One Claude Code task from scripts/delegate, for the tasks panel. `ahead` is set on queued tasks only. */
+export type TaskRow = { id: string; state: string; task: string; step: string; ahead?: number }
+
+/** The bridge pushes the task list on connect and on each change. */
+let tasks: TaskRow[] = []
+let onTasks: ((t: TaskRow[]) => void) | null = null
+export function watchTasks(fn: (t: TaskRow[]) => void) {
+  onTasks = fn
+  fn(tasks)
+}
+
+/** Ask the bridge for a task's detail. It comes back as a blade. */
+export function showTask(id: string) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'task-show', id }))
 }
 
 /** Blades arrive the same way panels do — pushed mid-turn, so the article is
@@ -283,6 +300,9 @@ function dispatch(ws: WebSocket) {
       firstReady.resolve()
     } else if (msg.type === 'panel' && msg.panel) {
       onPanel?.(msg.panel)
+    } else if (msg.type === 'tasks' && msg.tasks) {
+      tasks = msg.tasks
+      onTasks?.(tasks)
     } else if (msg.type === 'blade' && msg.blade) {
       onBlade?.(msg.blade)
     } else if (msg.type === 'capture' && msg.id) {

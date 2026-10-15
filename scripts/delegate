@@ -5,6 +5,8 @@
 #   delegate show <id>             the task, its state, its question, its result
 #   delegate answer <id> <text>    resume the task with Jimmy's answer
 #   delegate stop <id>             stop a running or queued task
+#   delegate migrate               rename old ids (1014-151107) to the new form, keep the old name as a link
+# A task id is <slug>-<n>, such as hud-001: the slug names the project, the number counts its tasks.
 # States are worked out each time, not stored: the systemd unit says if it runs.
 #   queued, running, question, done, failed, stopped, stale (no unit and no result: a crash or a reboot).
 set -euo pipefail
@@ -16,6 +18,50 @@ SELF=$(realpath "$0")
 
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$1" "$2" 2>/dev/null || true; }
 unit() { echo "jarvis-task-$(basename "$1")"; }
+
+# Task folders, oldest first. An old id is a link to its renamed folder: skip it.
+tasks() {
+  local d
+  for d in "$ROOT"/*/task; do [ -e "$d" ] && [ ! -L "${d%/task}" ] && stat -c '%Y %n' "$d"; done | sort -n | while read -r _ d; do echo "${d%/task}"; done
+}
+
+# resolve <id>: the task folder for a new or an old id. External notes and prompts can hold an old id.
+resolve() { realpath -e "$ROOT/$1" 2>/dev/null || { echo "no task $1" >&2; exit 1; }; }
+
+# slug <dir>: 3 or 4 letters for the project. A worktree counts as its main checkout.
+slug() {
+  local dir="$1" g
+  g=$(git -C "$dir" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null) || g=""
+  [[ $g == */.git/worktrees/*$'\n'*/.git ]] && dir=$(dirname "${g#*$'\n'}")
+  case "$dir/" in
+    "$HOME/services/jarvis-web/"*) echo web ;;
+    "$HOME/services/jarvis/"*) echo hud ;;
+    "$HOME/services/discord-hub/"*) echo bot ;;
+    "$HOME/services/discord-transcriber/"*) echo dnd ;;
+    "$HOME/services/kokoro-tts/"*) echo tts ;;
+    "$HOME/services/hermes-agent/"*|"$HOME/.hermes/"*) echo herm ;;
+    "$HOME/services/game-servers/modded-minecraft/"*) echo mc ;;
+    "$HOME/services/game-servers/"*) echo game ;;
+    "$HOME/services/media/"*) echo plex ;;
+    "$HOME/code/claude-improvement/"*) echo imp ;;
+    "$HOME/personal/wsl-workspace/finance/"*) echo fin ;;
+    "$HOME/personal/wsl-workspace/fitness/"*) echo fit ;;
+    "$HOME/personal/wsl-workspace/resume/"*) echo res ;;
+    "$HOME/personal/wsl-workspace/vacation-planning/"*) echo trip ;;
+    "$HOME/personal/wsl-workspace/"*) echo wsl ;;
+    "$HOME/") echo home ;;
+    *) local s; s=$(basename "$dir" | tr -cd 'a-zA-Z' | tr 'A-Z' 'a-z' | head -c 4); echo "${s:-task}" ;;
+  esac
+}
+
+# newid <slug>: make the next free folder <slug>-NNN and print its id. mkdir fails if another start took the number.
+newid() {
+  local n f
+  n=$(for f in "$ROOT/$1"-[0-9]*; do [ -e "$f" ] && echo "${f##*-}"; done | sed 's/^0*//' | sort -n | tail -1)
+  n=${n:-0}
+  until mkdir "$ROOT/$1-$(printf %03d $((10#$n + 1)))" 2>/dev/null; do n=$((10#$n + 1)); done
+  printf '%s-%03d\n' "$1" $((10#$n + 1))
+}
 
 # A done file means the run is over, even while its unit still runs "notify" and "next".
 state() {
@@ -55,8 +101,7 @@ EOF
 # A task with a done file is past its run: it is the one that calls "next".
 busy() {
   local d
-  for d in "$ROOT"/*/; do
-    d=${d%/}
+  for d in $(tasks); do
     [ "$d" != "$ROOT/$1" ] && [ ! -e "$d/done" ] && [ "$(cat "$d/dir" 2>/dev/null)" = "$2" ] || continue
     case " $3 " in *" $(state "$d") "*) return 0 ;; esac
   done
@@ -93,14 +138,13 @@ case "${1:-}" in
     dir=$(realpath -e "$2")
     # Other accounts on this server are off limits.
     case "$dir/" in "$HOME"/*) ;; *) echo "refused: $dir is outside $HOME" >&2; exit 1 ;; esac
-    id="$(date +%m%d-%H%M%S)"
-    mkdir -p "$ROOT/$id"
+    mkdir -p "$ROOT"
+    id=$(newid "$(slug "$dir")")
     echo "$dir" > "$ROOT/$id/dir"
     echo "$3" > "$ROOT/$id/task"
     uuidgen > "$ROOT/$id/session"
     # The last 3 tasks in this folder, so a follow-up knows what was done.
-    earlier=$(for d in "$ROOT"/*/; do
-      d=${d%/}
+    earlier=$(for d in $(tasks); do
       [ "$d" != "$ROOT/$id" ] && [ "$(cat "$d/dir" 2>/dev/null)" = "$dir" ] || continue
       echo "- $(basename "$d") ($(state "$d")): $(head -c 200 "$d/task" | tr '\n' ' ') -> $(field "$d/result.json" result | head -c 300 | tr '\n' ' ')"
     done | tail -3)
@@ -113,9 +157,7 @@ $earlier
 Jimmy is not here. If you need a decision from him, do not guess: write the question to $ROOT/$id/question.md and stop. Do the same when a command is refused, and before a step that deletes data or cannot be undone. End with a short report of what you changed and what you verified."
     ;;
   list)
-    for d in "$ROOT"/*/; do
-      d=${d%/}
-      [ -e "$d/task" ] || continue
+    for d in $(tasks); do
       s=$(state "$d")
       extra=""
       [ "$s" = running ] && extra="  [$(step "$d")]"
@@ -123,7 +165,7 @@ Jimmy is not here. If you need a decision from him, do not guess: write the ques
     done
     ;;
   show)
-    d="$ROOT/$2"
+    d=$(resolve "$2")
     s=$(state "$d")
     echo "Task: $(cat "$d/task")"
     echo "Folder: $(cat "$d/dir")"
@@ -142,39 +184,52 @@ if c: print(f"Cost: ${c:.2f}")' "$d"/result*.json
     ;;
   notify)
     # One Discord message when a task ends. autostart.mjs reports auto tasks, except their questions.
-    d="$ROOT/$2"
+    d=$(resolve "$2")
     s=$(state "$d")
     if [ -e "$d/issue" ] && [ "$s" != question ]; then exit 0; fi
     text=$(if [ "$s" = question ]; then cat "$d/question.md"; else field "$d/result.json" result; fi)
-    "$NOTIFY" "Task $2 $s: $(head -c 120 "$d/task" | tr '\n' ' ')
+    "$NOTIFY" "Task $(basename "$d") $s: $(head -c 120 "$d/task" | tr '\n' ' ')
 ${text:0:1500}" || true
     ;;
   answer)
-    d="$ROOT/$2"
+    d=$(resolve "$2")
     case "$(state "$d")" in running|queued) echo "refused: task $2 is $(state "$d")" >&2; exit 1 ;; esac
     # Tasks from before 2026-10-14 have no session file: take it from the result.
     if [ ! -s "$d/session" ]; then field "$d/result.json" session_id > "$d/session"; touch "$d/started"; fi
     [ -s "$d/session" ] && [ -e "$d/started" ] || { echo "refused: task $2 has no session to resume" >&2; exit 1; }
-    run "$2" "Jimmy answers: $3"
+    run "$(basename "$d")" "Jimmy answers: $3"
     ;;
   stop)
-    d="$ROOT/$2"
+    d=$(resolve "$2")
     case "$(state "$d")" in running|queued) ;; *) echo "refused: task $2 is $(state "$d")" >&2; exit 1 ;; esac
     touch "$d/stopped" "$d/done"
     rm -f "$d/queued"
     systemctl --user stop "$(unit "$d")" 2>/dev/null || true
-    echo "stopped $2"
+    echo "stopped $(basename "$d")"
     "$SELF" next "$(cat "$d/dir")"
     ;;
   next)
     # Start the oldest queued task in this folder, if the folder is free.
-    for d in "$ROOT"/*/; do
-      d=${d%/}
+    "$SELF" migrate > /dev/null || true
+    for d in $(tasks); do
       [ -e "$d/queued" ] && [ "$(cat "$d/dir")" = "$2" ] || continue
       busy "$(basename "$d")" "$2" running || { launch "$(basename "$d")"; echo "started $(basename "$d")"; }
       break
     done
     ;;
+  migrate)
+    # Old ids are <mmdd>-<hhmmss>. A running or queued task keeps its name until it ends: its unit uses it.
+    for d in $(tasks); do
+      old=$(basename "$d")
+      [[ $old =~ ^[0-9]{4}-[0-9]{6}$ ]] || continue
+      case "$(state "$d")" in running|queued) echo "kept $old: $(state "$d")"; continue ;; esac
+      id=$(newid "$(slug "$(cat "$d/dir")")")
+      rmdir "$ROOT/$id"
+      mv "$d" "$ROOT/$id"
+      ln -s "$id" "$d"
+      echo "$old -> $id"
+    done
+    ;;
   *)
-    sed -n 2,7p "$0" >&2; exit 1 ;;
+    sed -n 2,9p "$0" >&2; exit 1 ;;
 esac

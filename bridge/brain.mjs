@@ -5,9 +5,10 @@
  * conversation must survive that. A new day starts a new session.
  */
 import { query } from '@anthropic-ai/claude-agent-sdk'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { MEMORY_FILE } from './panels.mjs'
 
 const MODEL = process.env.JARVIS_MODEL ?? 'haiku'
 const NODE_BIN = '/home/jimby/.nvm/versions/node/v24.14.1/bin'
@@ -66,28 +67,112 @@ const TREK_BLOCKED = /^(delete_|bulk_delete_|dissolve_|leave_trip$|remove_trip_m
 const READ_BIN = new Set([
   'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'wc', 'df', 'du', 'free', 'uptime', 'date', 'ps', 'stat',
   'file', 'journalctl', 'sort', 'uniq', 'cut', 'tr', 'echo', 'id', 'whoami', 'hostname', 'ss', 'which',
-  'jq', 'nproc', 'lscpu', 'lsblk', 'tree', 'sensors',
+  'jq', 'nproc', 'lscpu', 'lsblk', 'tree', 'sensors', 'cd', 'pwd', 'uname', 'pgrep', 'realpath',
+  'readlink', 'basename', 'dirname', 'diff', 'cmp', 'md5sum', 'sha256sum', 'column', 'printf', 'true',
+  'vmstat', 'lsof', 'nvidia-smi', 'top', 'find',
 ])
 const READ_SUB = {
   systemctl: ['status', 'is-active', 'is-enabled', 'is-failed', 'list-units', 'list-timers', 'show', 'cat'],
   docker: ['ps', 'logs', 'inspect', 'images', 'stats', 'top', 'port'],
-  git: ['status', 'log', 'diff', 'show', 'branch'],
-  tailscale: ['status'],
+  git: ['status', 'log', 'diff', 'show', 'branch', 'rev-parse', 'ls-files', 'blame', 'shortlog', 'describe'],
+  tailscale: ['status', 'ip', 'version'],
+  tmux: ['ls', 'list-sessions', 'list-windows', 'list-panes', 'capture-pane', 'has-session'],
   ip: ['addr', 'route', 'a', 'r'],
+}
+// gh <group> <action> pairs that only read.
+const GH_READ = {
+  issue: ['list', 'view', 'status'], pr: ['list', 'view', 'diff', 'checks', 'status'],
+  run: ['list', 'view'], repo: ['list', 'view'], release: ['list', 'view'], label: ['list'],
+  search: ['issues', 'prs', 'repos', 'code', 'commits'], workflow: ['list', 'view'],
+}
+// Flags that make a reading command write or delete.
+const WRITES = {
+  sed: /^(-[a-zA-Z]*i|--in-place)/,
+  sort: /^(-o|--output)/,
+  tree: /^-o$/,
+  find: /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/,
+  journalctl: /^--(vacuum|rotate|flush|relinquish|setup-keys)/,
+  git: /^--output/,
+  date: /^(-s|--set)/,
+}
+// Files that hold secrets. Reading them waits for the approval card.
+const SECRET = /\/\.env\b|^\.env\b|\s\.env\b|credentials|secret|tokens?\/|\.jwt|\.ssh\/|id_rsa|\.pem\b|\.key\b/i
+const LOCAL_URL = /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?$/
+
+// The piped or chained parts of a command, each a list of unquoted words. Null if it redirects.
+function splitCommand(cmd) {
+  const out = [[]]
+  let word = null
+  let quote = ''
+  const end = () => {
+    if (word != null) out.at(-1).push(word)
+    word = null
+  }
+  for (const c of cmd) {
+    if (quote) {
+      if (c === quote) quote = ''
+      else word += c
+    } else if (c === "'" || c === '"') {
+      quote = c
+      word ??= ''
+    } else if (/\s/.test(c)) end()
+    else if (c === '<' || c === '>') return null
+    else if (c === '|' || c === ';' || c === '&') {
+      end()
+      if (out.at(-1).length) out.push([])
+    } else word = (word ?? '') + c
+  }
+  if (quote) return null
+  end()
+  return out.filter((p) => p.length)
+}
+
+function partOnlyReads([bin, ...args]) {
+  // Flags with a value before the subcommand: git -C <dir>, gh -R <repo>.
+  const valued = (w) => w === '-C' || w === '-R' || w === '--repo'
+  const rest = args.filter((w, i) => !valued(w) && !valued(args[i - 1]))
+  const flags = rest.filter((w) => w.startsWith('-'))
+  const words = rest.filter((w) => !w.startsWith('-'))
+  if (WRITES[bin] && flags.some((f) => WRITES[bin].test(f))) return false
+  switch (bin) {
+    // Line ranges and plain substitutions only: no w, W, or e commands.
+    case 'sed': return /^([\d,$]+p|s(.)[^;\n]*\2[^;\n]*\2[gIp\d]*)$/.test(words[0] ?? '')
+    case 'crontab': return args.length === 1 && args[0] === '-l'
+    case 'uniq': return words.length <= 1
+    case 'hostname': return words.length === 0
+    case 'gh':
+      if (words[0] === 'api') return !flags.some((f) => /^(-[XfF]|--(method|field|raw-field|input))/.test(f))
+      return GH_READ[words[0]]?.includes(words[1]) ?? false
+    case 'git':
+      if (words[0] === 'branch') return words.length === 1 && flags.every((f) => /^(-a|-r|-v|-vv|--all|--list|--show-current|--remotes)$/.test(f))
+      break
+    case 'docker':
+      if (words[0] === 'compose') words.shift()
+      break
+    case 'ip':
+      if (words.some((w) => /^(add|del|delete|change|replace|set|flush|append)$/.test(w))) return false
+      break
+    // Local status checks only. Each flag must be on this list.
+    case 'curl': return args.every((w, i) => {
+      const prev = args[i - 1]
+      if (/^(-w|--write-out|-m|--max-time|--connect-timeout)$/.test(prev) || (prev === '-o' && w === '/dev/null')) return true
+      if (w === '-o') return args[i + 1] === '/dev/null'
+      if (w.startsWith('-')) return /^(-[sSfLiIkv]+|--(silent|show-error|fail|location|include|head|insecure)|-w|--write-out|-m|--max-time|--connect-timeout)$/.test(w)
+      return LOCAL_URL.test(w)
+    })
+  }
+  return READ_BIN.has(bin) || (READ_SUB[bin]?.includes(words[0]) ?? false)
 }
 
 function bashOnlyReads(command) {
   // Redirects to /dev/null and stderr merges change nothing.
-  const cmd = command.replace(/2>&1|2>\/dev\/null/g, '')
-  if (/[<>`\n]|\$\(/.test(cmd)) return false
-  return cmd.split(/\|\||&&|[|;&]/).every((part) => {
-    const [bin, ...rest] = part.trim().split(/\s+/)
-    return READ_BIN.has(bin) || READ_SUB[bin]?.includes(rest.find((w) => !w.startsWith('-')))
-  })
+  const cmd = command.replace(/\s*(2>&1|[12]?>\s*\/dev\/null)/g, ' ')
+  if (/[`\n]|\$\(/.test(cmd) || SECRET.test(cmd)) return false
+  return splitCommand(cmd)?.every(partOnlyReads) ?? false
 }
 
 /** 'allow', 'deny', or 'ask' (the approval card). */
-function decide(name, input) {
+export function decide(name, input) {
   const [, server, tool] = name.match(/^mcp__(.+?)__(.+)$/) ?? []
   if (server === 'jarvis' || server === 'jarvis_ui') return 'allow'
   if (server === 'gmail') return GMAIL.has(tool) ? 'allow' : 'deny'
@@ -97,6 +182,7 @@ function decide(name, input) {
   // A server this file did not start, such as a claude.ai connector.
   if (server) return 'deny'
   if (name === 'Bash') return bashOnlyReads(String(input?.command ?? '')) ? 'allow' : 'ask'
+  if (['Read', 'Grep', 'Glob'].includes(name) && SECRET.test(String(input?.file_path ?? input?.path ?? ''))) return 'ask'
   if (['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch'].includes(name)) return 'allow'
   return 'ask'
 }
@@ -154,6 +240,7 @@ export function createBrain(hud, note, emit) {
         systemPrompt: [
           readFileSync(join(homedir(), '.hermes/SOUL.md'), 'utf8'),
           note,
+          existsSync(MEMORY_FILE) ? 'What you have learned in earlier sessions (your memory file):\n\n' + readFileSync(MEMORY_FILE, 'utf8') : '',
           'The map of this server, /home/jimby/CLAUDE.md:\n\n' + readFileSync(join(homedir(), 'CLAUDE.md'), 'utf8'),
         ].join('\n\n'),
         cwd: homedir(),

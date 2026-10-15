@@ -1613,8 +1613,9 @@ kbd {
     0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent) inset;
 }
 
-/* Every size fills the stack: sir wants the room. The grip still resizes. */
-.bl-compact, .bl-tall, .bl-wide, .bl-full { width: var(--bl-w); height: var(--bl-h) }
+/* Every size opens small: sir wants windows scattered around the screen, not a wall.
+   The grip, a drag, or Expand still makes one big. */
+.bl-compact, .bl-tall, .bl-wide, .bl-full { width: min(500px, var(--bl-w)); height: min(400px, var(--bl-h)) }
 /* Expanded takes the whole screen, edge to edge. */
 .blades-stack-full { inset: 0 }
 .bl-expanded { width: 100vw; height: 100dvh }
@@ -1707,7 +1708,9 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-.bl-markup { padding: 14px 16px; text-transform: none; letter-spacing: normal }
+.bl-markup { padding: 14px 16px; text-transform: none; letter-spacing: normal; overflow-wrap: anywhere }
+/* The sanitiser strips inline styles, so a <pre> wraps only by this rule. */
+.bl-markup pre { white-space: pre-wrap; margin: 0 }
 
 .bl-note {
   padding: 22px;
@@ -1751,9 +1754,15 @@ kbd {
    Both need a transform, and one element cannot serve two owners. */
 .bl-slot {
   position: absolute;
+  inset: 0;
   display: grid;
   place-items: center;
   pointer-events: none;
+}
+/* Each new blade opens at a random spot (Card picks --fx, --fy). Expanded ignores it. */
+.bl-slot[data-spot] > .bl {
+  left: calc((100% - min(500px, var(--bl-w))) * var(--fx));
+  top: calc((100% - min(400px, var(--bl-h))) * var(--fy));
 }
 .bl-slot > .bl { pointer-events: auto }
 
@@ -2110,4 +2119,50 @@ kbd {
   /* Room for the feedback button to the right of the field. */
   .ask { width: calc(92vw - 46px); transform: translateX(calc(-50% - 23px)); }
   .fb-btn { bottom: calc(22px + env(safe-area-inset-bottom)); }
+}
+
+/* Tasks panel, top right under the status line. See ui/Tasks.tsx. */
+.tasks {
+  position: fixed;
+  z-index: 5;
+  top: 76px;
+  right: 92px;
+  width: 230px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+}
+.tasks-title { padding: 0; font: inherit; font-size: 8px; color: inherit; text-align: left; background: none; border: 0; }
+.task {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  font: inherit;
+  text-align: left;
+  color: #cfe9ee;
+  background: rgba(4, 16, 26, 0.9);
+  border: 1px solid rgba(95, 220, 255, 0.18);
+  border-left: 2px solid rgba(95, 220, 255, 0.4);
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0.85;
+}
+.task:hover, .task:focus-visible { opacity: 1; border-color: rgba(95, 220, 255, 0.5); }
+.task-head { display: flex; justify-content: space-between; gap: 8px; font-size: 8px; letter-spacing: 0.18em; text-transform: uppercase; }
+.task-id { opacity: 0.45; font-family: 'JetBrains Mono', monospace; letter-spacing: 0.05em; }
+.task-goal, .task-step { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.task-step { opacity: 0.55; font-family: 'JetBrains Mono', monospace; font-size: 9px; }
+.task-chip { align-self: flex-end; font-size: 8px; letter-spacing: 0.18em; }
+.task-running { border-left-color: #5fdcff; }
+.task-running .task-state { color: #5fdcff; }
+.task-question { border-left-color: #ffc861; }
+.task-question .task-state { color: #ffc861; }
+.task-failed, .task-stale { border-left-color: #ff6b6b; }
+.task-done, .task-failed, .task-stopped { opacity: 0.5; }
+@media (max-width: 600px) {
+  .tasks { top: calc(96px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); width: 180px; }
+  .task-done, .task-failed, .task-stopped { display: none; }
 }

@@ -18,7 +18,7 @@ printf '#!/usr/bin/env bash\necho "$1" >> "%s/notes"\n' "$T" > "$T/notify"; chmo
 failed=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got '$2', want '$3'"; failed=1; fi; }
 st() { ./delegate list | awk -v id="$1" '$1 == id { print $2 }'; }
-start() { ./delegate start "$1" "$2" > /dev/null; ls "$DELEGATE_ROOT" | tail -1; sleep 1.1; } # ids are per second
+start() { ./delegate start "$1" "$2" | awk '{ print $2 }' | tr -d :; }
 
 t0=$SECONDS
 a1=$(start "$T/a" "sleep 8")
@@ -49,6 +49,15 @@ check "answer resumes the same session" "$(python3 -c 'import json,sys; print(js
 check "the earlier round's result is kept" "$(ls "$DELEGATE_ROOT/$a2" | grep -c '^result-')" 1
 
 check "a finished task posts an alert" "$(grep -c "^Task $b1 failed" "$T/notes")" 1
+check "ids are <slug>-<n>, counted per project" "$a1 $a2 $b1" "a-001 a-002 b-001"
+
+# An old id: renamed to the next number, the old name still works.
+cp -r "$DELEGATE_ROOT/$b1" "$DELEGATE_ROOT/1013-074915"
+./delegate migrate > /dev/null
+check "migrate renames an old id" "$(readlink "$DELEGATE_ROOT/1013-074915")" b-002
+check "the old id still shows the task" "$(./delegate show 1013-074915 | sed -n 3p)" "State: failed"
+check "list shows each task once, by its new id" "$(./delegate list | grep -c '^b-')" 2
+
 check "a later task in the folder gets the earlier results" "$(grep -c "^Earlier tasks in this folder" "$DELEGATE_ROOT/$s2/prompt")" 1
 
 rm -rf "$T"

@@ -1,7 +1,7 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,8 +19,10 @@ const script = (name) => (...args) =>
     ),
   )
 const delegate = script('delegate')
+// Lessons and preferences that outlive a session. brain.mjs reads it at each session start.
+export const MEMORY_FILE = join(homedir(), '.hermes/jarvis/memory.md')
 const items = script('items')
-const itemRef = z.string().regex(/^[\w.-]+#\d+$/).describe('The item ref, such as jarvis#12.')
+const itemRef = z.string().regex(/^[\w.-]+#\d+$/).describe('The item ref, such as backlog#12.')
 const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const textOf = (res) => (res.isError ? '' : res.content[0].text)
 
@@ -51,7 +53,7 @@ async function boardHtml() {
   return section('Claude tasks', taskRows) + section('Work items', itemRows)
 }
 
-const taskId = z.string().regex(/^[\d-]+$/).describe('The task id.')
+const taskId = z.string().regex(/^[a-z\d-]+$/).describe('The task id, such as hud-001. Old ids such as 1014-151107 still work.')
 
 /** True when the task's question asks sir to approve its plan (see delegate_start). */
 export function asksPlan(id) {
@@ -491,9 +493,9 @@ export function displayServer(emit, emitBlade) {
 
       tool(
         'delegate_start',
-        'Start a Claude Code task in a project folder. Use it only after sir said yes to the brief. First call delegate_list: if a task in the same folder covers the same thing, use delegate_answer on it instead of starting a new one. Big jobs (several files, a new feature, anything unclear) get a plan first: put "plan" in limits. Returns the task id. Do not wait for the task.',
+        'Start a Claude Code task in a project folder. A clear request needs no yes: start it and tell sir. First call delegate_list: if a task in the same folder covers the same thing, use delegate_answer on it instead of starting a new one. Big jobs (several files, a new feature, anything unclear) get a plan first: put "plan" in limits. Returns the task id. Do not wait for the task.',
         {
-          dir: z.string().describe('Absolute path of the project folder.'),
+          dir: z.string().describe('Absolute path of the project folder, not /home/jimby: tasks in one folder run one at a time.'),
           goal: z.string().describe('What sir wants, in one or two sentences.'),
           context: z.string().describe("What sir said about it, in his own words, including the last few turns that matter. The task cannot see this conversation."),
           done: z.string().describe('How the task can tell it is finished: what to check or test.'),
@@ -566,6 +568,16 @@ export function displayServer(emit, emitBlade) {
         'Label a work item "auto": Jarvis may start a Claude Code task for it on his own. Use it only when sir asks.',
         { ref: itemRef },
         (args) => items('auto', args.ref),
+      ),
+
+      tool(
+        'remember',
+        'Save one lasting fact for every later session: a preference sir states, a correction to how you work, or a fact about this server you had wrong. One sentence. Not for task state or one-off answers.',
+        { fact: z.string().describe('The fact, in one sentence.') },
+        (args) => {
+          appendFileSync(MEMORY_FILE, `- ${new Date().toLocaleDateString('sv')}: ${args.fact.trim().replace(/\s+/g, ' ')}\n`)
+          return { content: [{ type: 'text', text: 'Saved.' }] }
+        },
       ),
 
       tool(

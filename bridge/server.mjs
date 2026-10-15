@@ -16,7 +16,7 @@ import { uiServer } from './ui.mjs'
 import { createBrain } from './brain.mjs'
 import { createApprovals } from './approvals.mjs'
 import { homedir, tmpdir } from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
@@ -807,7 +807,8 @@ const told = new Set()
 function stoppedTasks() {
   let ids = []
   try {
-    ids = readdirSync(TASK_DIR)
+    // An old id (1014-151107) is a link to the renamed folder: skip it.
+    ids = readdirSync(TASK_DIR, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)
   } catch {
     return []
   }
@@ -830,7 +831,8 @@ function stoppedTasks() {
       result = String(JSON.parse(read('result.json')).result ?? '')
     } catch {}
     const state = existsSync(join(TASK_DIR, id, 'stopped')) ? 'stopped' : result ? 'done' : 'failed'
-    return [{ id, key: `${id}:${at}`, task: read('task'), question: read('question.md'), result, state }]
+    // The session, not the id: a renamed task is not new.
+    return [{ id, key: `${read('session') || id}:${at}`, task: read('task'), question: read('question.md'), result, state }]
   })
 }
 
@@ -844,11 +846,17 @@ function daySummary() {
   } catch {
     return ''
   }
-  const since = new Date(Date.now() - 864e5)
-  const mmdd = (d) => `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  // The task file is written once, when the task starts.
+  const started = (id) => {
+    try {
+      return statSync(join(TASK_DIR, id, 'task')).mtimeMs
+    } catch {
+      return 0
+    }
+  }
   return out
     .split('\n')
-    .filter((l) => l && (l.slice(0, 4) >= mmdd(since) || /^\S+  (running|queued|question) /.test(l)))
+    .filter((l) => l && (started(l.split(' ')[0]) >= Date.now() - 864e5 || /^\S+  (running|queued|question) /.test(l)))
     .join('\n')
 }
 
@@ -887,6 +895,74 @@ setInterval(() => {
   }
 }, 5000)
 
+const DELEGATE = new URL('../scripts/delegate', import.meta.url).pathname
+const ENDED = ['done', 'failed', 'stopped']
+
+/** The tasks panel: open tasks, then the last 3 that ended. A queued task counts the tasks ahead of it in its folder. */
+function taskStatus() {
+  return new Promise((resolve) =>
+    execFile(DELEGATE, ['list'], (err, out) => {
+      if (err) return resolve(null)
+      // delegate list: "<id>  <state>  <task>[  [step n: ...]]", oldest first.
+      const all = out.split('\n').map((l) => l.match(/^(\S+)  (\S+)  (.*?)(?:  \[(.*)\])?$/)).filter(Boolean)
+        .map(([, id, state, task, step]) => {
+          let dir = ''
+          try {
+            dir = readFileSync(join(TASK_DIR, id, 'dir'), 'utf8').trim()
+          } catch {}
+          return { id, state, task: task.trim(), step: step ?? '', dir }
+        })
+      const open = all.filter((t) => !ENDED.includes(t.state))
+      for (const t of open) {
+        if (t.state === 'queued') {
+          // The task that runs in its folder, then older queued ones: "next" starts the oldest.
+          const i = all.indexOf(t)
+          t.ahead = all.filter((o, j) => o.dir === t.dir && (o.state === 'running' || (o.state === 'queued' && j < i))).length
+        }
+      }
+      const rank = { running: 0, question: 1, queued: 2 }
+      open.sort((a, b) => (rank[a.state] ?? 3) - (rank[b.state] ?? 3))
+      resolve([...open, ...all.filter((t) => ENDED.includes(t.state)).slice(-3).reverse()].map(({ dir: _, ...t }) => t))
+    }),
+  )
+}
+
+let tasksJson = '[]'
+let polling = false
+// A page sees a task start, step, or end within five seconds. Only a change goes out.
+setInterval(async () => {
+  if (!wss.clients.size || polling) return
+  polling = true
+  const tasks = await taskStatus()
+  polling = false
+  if (!tasks || JSON.stringify(tasks) === tasksJson) return
+  tasksJson = JSON.stringify(tasks)
+  broadcast({ type: 'tasks', tasks })
+}, 5000)
+
+/** A blade with the output of "delegate show", for a tap on the tasks panel. */
+function taskDetail(id) {
+  return new Promise((resolve) =>
+    execFile(DELEGATE, ['show', id], (err, out, errText) => {
+      const text = (err ? errText || err.message : out).trim().slice(-4000)
+      const esc = text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])
+      const state = out.match(/^State: (\S+)/m)?.[1]
+      const button = (name, label) => `<button class="hud-act" data-act="${name}" data-ref="${id}">${label}</button>`
+      const buttons =
+        (state === 'question' && asksPlan(id) ? button('approve', 'Approve plan') : '') +
+        (['running', 'queued'].includes(state) ? button('stop', 'Stop') : '')
+      resolve({
+        id: `task-${id}`,
+        title: `Task ${id}${state ? ` ${state}` : ''}`,
+        kind: 'markup',
+        html: `<pre style="white-space:pre-wrap">${esc}</pre>${buttons ? `<div class="hud-row">${buttons}</div>` : ''}`,
+        size: 'tall',
+        hold: 'sticky',
+      })
+    }),
+  )
+}
+
 wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
 
@@ -898,6 +974,7 @@ wss.on('connection', (socket) => {
   if (brief) send({ type: 'blade', blade: brief })
   for (const blade of taskBlades(true)) send({ type: 'blade', blade })
   for (const card of approvals.cards()) send(card)
+  void taskStatus().then((tasks) => tasks && send({ type: 'tasks', tasks }))
 
   socket.on('message', (raw) => {
     let msg
@@ -922,6 +999,7 @@ wss.on('connection', (socket) => {
       brain.ask(taskNote + msg.text, typeof msg.id === 'string' ? msg.id : null)
     }
     if (msg.type === 'ping') send({ type: 'pong' })
+    if (msg.type === 'task-show' && /^[a-z\d-]+$/.test(msg.id ?? '')) void taskDetail(msg.id).then((blade) => send({ type: 'blade', blade }))
     if (msg.type === 'log') console.log('[page]', String(msg.text).slice(0, 300))
     if (msg.type === 'turn') {
       // One line per timeline event from src/lib/timeline.ts.

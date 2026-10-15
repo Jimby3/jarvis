@@ -57,6 +57,8 @@ node scripts/test-approvals.mjs
 
 Use a test bridge, not the live one. With a page open on the live HUD, the test cards show on that page. The script acts as a page and checks nine cases.
 
+`node scripts/test-permissions.mjs` checks the rules for Jarvis's own commands (`decide` in `bridge/brain.mjs`). Read-only commands run with no card. Writes, deletes, restarts, and secret files show a card.
+
 ## Limits
 
 - Auto mode sends few dialogs. A card shows only when the session itself would ask.
