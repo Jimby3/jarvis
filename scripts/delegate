@@ -146,7 +146,7 @@ run() {
     if limited "$a"; then
       touch "$d/limited" "$d/done"
       if [ ! -e "$ROOT/both-alerted" ]; then
-        "$NOTIFY" "Both agents limited. Claude reset: $(cat "$ROOT/limit-claude"). Codex reset: $(cat "$ROOT/limit-codex")." || true
+        "$NOTIFY" "Both agents limited. Claude retry: $(cat "$ROOT/limit-claude"). Codex retry: $(cat "$ROOT/limit-codex")." || true
         touch "$ROOT/both-alerted"
       fi
       flock -u 9
@@ -243,8 +243,8 @@ Jimmy is not here. If you need a decision from him, do not guess: write the ques
     echo "State: $s"
     echo "Agent: $(agent "$d")"
     if [ "$s" = limited ]; then
-      echo "Claude reset: $(cat "$ROOT/limit-claude" 2>/dev/null || echo unknown)"
-      echo "Codex reset: $(cat "$ROOT/limit-codex" 2>/dev/null || echo unknown)"
+      echo "Claude retry: $(cat "$ROOT/limit-claude" 2>/dev/null || echo unknown)"
+      echo "Codex retry: $(cat "$ROOT/limit-codex" 2>/dev/null || echo unknown)"
     fi
     if [ "$s" = running ]; then echo "Now: $(step "$d")"; fi
     # "if", not "&&": a false test on the last line would fail the whole command.
@@ -292,7 +292,7 @@ ${text:0:1500}" || true
     [ -e "$d/stopped" ] && exit 0
     a=$(agent "$d")
     if [ "$(field "$d/result.json" limited)" = True ]; then
-      field "$d/result.json" limit_reset > "$ROOT/limit-$a"
+      field "$d/result.json" limit_retry_at > "$ROOT/limit-$a"
       [ -s "$ROOT/limit-$a" ] || echo unknown > "$ROOT/limit-$a"
       cp "$d/prompt" "$d/prompt-$(date +%s%N)"
       last=$(field "$d/result.json" result)
@@ -363,7 +363,6 @@ $findings"
       launch "$(basename "$d")"
       echo "started $(basename "$d")"
     done
-    if ! limited claude || ! limited codex; then rm -f "$ROOT/both-alerted"; fi
     ;;
   migrate)
     # A task whose item file names another number gets <slug>-<n>.

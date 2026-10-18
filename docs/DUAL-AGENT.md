@@ -137,14 +137,16 @@ No real exhaustion request was made.
 - The live checkout stays on `hermes`. No service restart or push occurred.
 - Shared context changes live outside git, in `~/.codex`.
 - `/home/jimby/CLAUDE.md` records the Codex support and the deployment status.
-- Limit files store reset times as epoch seconds. `unknown` blocks automatic retry until inspection.
+- Limit files store retry times as epoch seconds. Known resets supply the retry time.
+- When the reset is unknown, retry after five minutes. Keep `limit_reset: unknown` in the result.
+- A repeated limit starts another five-minute delay. The timer checks eligibility every five minutes.
+- Retries do not repeat the both-limited alert. A successful agent round clears the alert marker.
 - Manual tasks record their starting commit for review. Older tasks need a `base` file if no metadata supplies it.
 - Each round uses a distinct transient unit. This avoids collisions while the previous unit finishes its notifications.
 - Tests use fake agents and GitHub commands. They never execute real backlog tasks.
 
 ## Open questions
 
-- Should a missing reset time permit a timed retry? Current behavior retains `limited` until manual inspection.
 - Which existing issues need acceptance checks before Jimmy updates their status? See the survey.
 
 ## Validation

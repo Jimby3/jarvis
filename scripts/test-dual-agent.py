@@ -69,6 +69,8 @@ with (pathlib.Path(os.environ['FAKE_ROOT'])/'codex-args').open('a') as f:f.write
 print(json.dumps(dict(type='thread.started',thread_id='codex-session')))
 if prompt.startswith('auth-failure'):
  print(json.dumps(dict(type='turn.failed',error=dict(message='Unauthorized'))));sys.exit(1)
+if prompt.startswith('unknown-limit'):
+ print(json.dumps(dict(type='turn.failed',error=dict(message='You’ve hit your usage limit. Try again later.'))));sys.exit(1)
 if prompt.startswith(('both-limit','codex-limit')):
  print(json.dumps(dict(type='turn.failed',error=dict(message='You’ve hit your usage limit. Try again at Dec 31st, 2099 11:00 PM.'))));sys.exit(1)
 print(json.dumps(dict(type='item.completed',item=dict(type='agent_message',text='Review finding: fix a bug' if prompt.startswith('Review git diff') else 'Codex result'))))
@@ -134,7 +136,7 @@ elif sys.argv[1:3]==['pr','list']:print('[]')
         e = start('normal')
         wait(e, 'limited')
         assert 'State: limited' in run('show', e).stdout
-        assert 'Codex reset:' in run('show', e).stdout
+        assert 'Codex retry:' in run('show', e).stdout
         assert (t / 'notes').read_text().count('Both agents limited.') == 1
         (root / 'limit-codex').write_text('1')
         # The successful replacement prompt avoids another synthetic exhaustion.
@@ -210,6 +212,28 @@ elif sys.argv[1:3]==['pr','list']:print('[]')
         assert worker.reset_time('You’ve hit your usage limit. Try again later.', {}) == 'unknown'
         assert worker.reset_time('', {'resetsAt': 2000000000}) == '2000000000'
         print('PASS unknown reset remains unknown; structured reset is preserved')
+        (root / 'limit-claude').write_text(str(int(time.time()) + 3600))
+        before_retry = int(time.time())
+        unknown = start('unknown-limit', 'codex')
+        wait(unknown, 'limited')
+        result = json.loads((root / unknown / 'result.json').read_text())
+        assert result['limit_reset'] == 'unknown'
+        assert before_retry + 300 <= int(result['limit_retry_at']) <= int(time.time()) + 300
+        assert (root / 'limit-codex').read_text().strip() == result['limit_retry_at']
+        run('next')
+        assert state(unknown) == 'limited'
+        alerts = (t / 'notes').read_text().count('Both agents limited.')
+        (root / 'limit-codex').write_text('1')
+        run('next')
+        wait(unknown, 'limited')
+        assert (t / 'notes').read_text().count('Both agents limited.') == alerts
+        assert int((root / 'limit-codex').read_text()) > time.time()
+        (root / unknown / 'prompt').write_text('normal after unknown reset retry')
+        (root / 'limit-codex').write_text('1')
+        run('next')
+        wait(unknown)
+        assert (root / unknown / 'agent').read_text().strip() == 'codex'
+        print('PASS unknown resets retry without repeated alerts and resume when eligible')
 
         subprocess.run([str(SCRIPTS / 'items'), 'auto', 'backlog#42', 'codex'], env=env, check=True, capture_output=True)
         calls = [json.loads(line) for line in (t / 'gh.log').read_text().splitlines()]

@@ -121,7 +121,11 @@ def execute(d, delegate):
         re.search(r"you've hit your (?:usage )?limit", normalized, re.I)
         or result.get('error') == 'rate_limit'))
     if is_limit:
-        result.update(limited=True, limit_reset=reset_time(text, limit_payload or result))
+        reset = reset_time(text, limit_payload or result)
+        retry = str(int(time.time()) + 300) if reset == 'unknown' else reset
+        result.update(limited=True, limit_reset=reset, limit_retry_at=retry)
+    if not result.get('is_error'):
+        (d.parent / 'both-alerted').unlink(missing_ok=True)
     (d / 'result.json').write_text(json.dumps(result) + '\n')
     (d / 'done').touch()
     subprocess.run([delegate, 'finish', d.name], check=True)
