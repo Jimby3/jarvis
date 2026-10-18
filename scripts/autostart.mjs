@@ -112,8 +112,8 @@ ${next.body || '(no detail)'}
 
 You are in a git worktree on branch ${branch}. Do the work and commit it on this branch.
 Do not push, do not switch branches, and do not touch other checkouts. Jarvis opens the PR.`
-const out = run(DELEGATE, ['start', tree, brief])
-const id = out.match(/^(?:started|queued) ([a-z]+-\d+)/)[1]
+const out = run(DELEGATE, ['start', tree, brief, next.ref])
+const id = out.match(/^(?:started|queued) ([a-z]+-[\d-]+)/)[1]
 writeFileSync(join(ROOT, id, 'issue'), next.ref + '\n')
 writeFileSync(join(ROOT, id, 'auto.json'), JSON.stringify({ repo, remote, base, baseBranch, branch, title: next.title }) + '\n')
 gh('issue', 'comment', String(next.number), '-R', `${OWNER}/${next.repo}`, '--body', `Jarvis started task ${id} on branch \`${branch}\`.`)

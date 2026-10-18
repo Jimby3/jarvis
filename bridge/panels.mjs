@@ -53,7 +53,7 @@ async function boardHtml() {
   return section('Claude tasks', taskRows) + section('Work items', itemRows)
 }
 
-const taskId = z.string().regex(/^[a-z\d-]+$/).describe('The task id, such as hud-001. Old ids such as 1014-151107 still work.')
+const taskId = z.string().regex(/^[a-z\d-]+$/).describe('The task id, such as hud-113. Old ids such as hud-012 or 1014-151107 still work.')
 
 /** True when the task's question asks sir to approve its plan (see delegate_start). */
 export function asksPlan(id) {
@@ -493,20 +493,21 @@ export function displayServer(emit, emitBlade) {
 
       tool(
         'delegate_start',
-        'Start a Claude Code task in a project folder. A clear request needs no yes: start it and tell sir. First call delegate_list: if a task in the same folder covers the same thing, use delegate_answer on it instead of starting a new one. Big jobs (several files, a new feature, anything unclear) get a plan first: put "plan" in limits. Returns the task id. Do not wait for the task.',
+        'Start a Claude Code task in a project folder. A clear request needs no yes: start it and tell sir. First call delegate_list: if a task in the same folder covers the same thing, use delegate_answer on it instead of starting a new one. Big jobs (several files, a new feature, anything unclear) get a plan first: put "plan" in limits. Pass the item ref when the task is for a work item; with none, a new item is opened. Returns the task id, such as hud-113 for backlog#113. Do not wait for the task.',
         {
           dir: z.string().describe('Absolute path of the project folder, not /home/jimby: tasks in one folder run one at a time.'),
           goal: z.string().describe('What sir wants, in one or two sentences.'),
           context: z.string().describe("What sir said about it, in his own words, including the last few turns that matter. The task cannot see this conversation."),
           done: z.string().describe('How the task can tell it is finished: what to check or test.'),
           limits: z.string().optional().describe('What not to touch or do. "plan" makes the task write PLAN.md and ask for approval before it changes anything.'),
+          item: itemRef.optional().describe('The work item this task is for, such as backlog#113. Omit it and a new item is opened.'),
         },
         (args) => {
           const plan = /\bplan\b/i.test(args.limits ?? '')
             ? '\n\nFirst write PLAN.md in the folder, then write the question "Approve this plan?" with a 3-line summary, and stop. Change nothing else until sir approves.'
             : ''
           const brief = `Goal: ${args.goal}\n\nContext from sir: ${args.context}\n\nDone when: ${args.done}${args.limits ? `\n\nLimits: ${args.limits}` : ''}${plan}`
-          return delegate('start', args.dir, brief)
+          return delegate('start', args.dir, brief, ...(args.item ? [args.item] : []))
         },
       ),
       tool(

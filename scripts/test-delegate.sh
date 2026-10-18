@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 T=$(mktemp -d -p "$HOME/.cache") # delegate refuses folders outside $HOME
-export DELEGATE_ROOT="$T/tasks" DELEGATE_CLAUDE="$T/claude" DELEGATE_NOTIFY="$T/notify"
+export DELEGATE_ROOT="$T/tasks" DELEGATE_CLAUDE="$T/claude" DELEGATE_NOTIFY="$T/notify" DELEGATE_ITEMS="$T/items"
 mkdir -p "$T/a" "$T/b" "$DELEGATE_ROOT"
 # Fake claude: "sleep N" in the prompt sleeps N seconds; "fail" ends with an error.
 cat > "$DELEGATE_CLAUDE" <<'FAKE'
@@ -15,10 +15,12 @@ echo "{\"is_error\": false, \"result\": \"ok\", \"session_id\": \"${10}\"}"
 FAKE
 chmod +x "$DELEGATE_CLAUDE"
 printf '#!/usr/bin/env bash\necho "$1" >> "%s/notes"\n' "$T" > "$T/notify"; chmod +x "$T/notify"
+# Fake items: "add" opens issues 201, 202, ... and logs each call.
+printf '#!/usr/bin/env bash\necho "$*" >> "%s/items.log"; echo "backlog#$((200 + $(wc -l < "%s/items.log")))"\n' "$T" "$T" > "$T/items"; chmod +x "$T/items"
 failed=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got '$2', want '$3'"; failed=1; fi; }
 st() { ./delegate list | awk -v id="$1" '$1 == id { print $2 }'; }
-start() { ./delegate start "$1" "$2" | awk '{ print $2 }' | tr -d :; }
+start() { ./delegate start "$@" | awk '{ print $2 }' | tr -d :; }
 
 t0=$SECONDS
 a1=$(start "$T/a" "sleep 8")
@@ -49,14 +51,21 @@ check "answer resumes the same session" "$(python3 -c 'import json,sys; print(js
 check "the earlier round's result is kept" "$(ls "$DELEGATE_ROOT/$a2" | grep -c '^result-')" 1
 
 check "a finished task posts an alert" "$(grep -c "^Task $b1 failed" "$T/notes")" 1
-check "ids are <slug>-<n>, counted per project" "$a1 $a2 $b1" "a-001 a-002 b-001"
+check "with no item, each task opens an issue and takes its number" "$a1 $a2 $b1" "a-201 a-202 b-203"
+check "the opened issue has the project and the task's first line" "$(head -1 "$T/items.log")" "add personal sleep 8 sleep 8"
+i1=$(start "$T/b" "x" backlog#113)
+i2=$(start "$T/b" "x" backlog#113)
+check "an item gives its number; a second task for it gets a suffix" "$i1 $i2" "b-113 b-113-2"
+check "the task keeps its item" "$(cat "$DELEGATE_ROOT/$i1/item")" backlog#113
+check "a bad item is refused" "$(./delegate start "$T/b" x nope 2>&1)" "refused: item nope is not like backlog#113"
 
-# An old id: renamed to the next number, the old name still works.
-cp -r "$DELEGATE_ROOT/$b1" "$DELEGATE_ROOT/1013-074915"
+# An old id with an item file: renamed to its issue number, the old name still works.
+cp -r "$DELEGATE_ROOT/$b1" "$DELEGATE_ROOT/b-012"
+echo backlog#150 > "$DELEGATE_ROOT/b-012/item"
 ./delegate migrate > /dev/null
-check "migrate renames an old id" "$(readlink "$DELEGATE_ROOT/1013-074915")" b-002
-check "the old id still shows the task" "$(./delegate show 1013-074915 | sed -n 3p)" "State: failed"
-check "list shows each task once, by its new id" "$(./delegate list | grep -c '^b-')" 2
+check "migrate renames an old id to its issue id" "$(readlink "$DELEGATE_ROOT/b-012")" b-150
+check "the old id still shows the task" "$(./delegate show b-012 | sed -n 3p)" "State: failed"
+check "migrate leaves ids that match their item" "$(ls "$DELEGATE_ROOT" | grep -c '^b-')" 5
 
 check "a later task in the folder gets the earlier results" "$(grep -c "^Earlier tasks in this folder" "$DELEGATE_ROOT/$s2/prompt")" 1
 
