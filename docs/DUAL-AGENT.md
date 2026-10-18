@@ -1,6 +1,6 @@
 # Dual-agent plan: Claude Code + Codex
 
-Status: implemented on `dual-agent`. Not deployed. Decided with Jimmy on 2026-10-18.
+Status: deployed from `dual-agent` to `hermes` with Jimmy's approval. Decided with Jimmy on 2026-10-18.
 
 Repo: `/home/jimby/services/jarvis`. Relative paths in this file start there. The session itself
 runs in `/home/jimby`, so use `git -C /home/jimby/services/jarvis` or absolute paths.
@@ -134,7 +134,7 @@ No real exhaustion request was made.
 
 - Jimmy retained the original shared-context symlinks after the survey.
 - Jimmy approved `/home/jimby/services/jarvis-dual-agent` as the build worktree.
-- The live checkout stays on `hermes`. No service restart or push occurred.
+- The build did not restart services or push. Jimmy later authorized deployment and pushing to `jimby`.
 - Shared context changes live outside git, in `~/.codex`.
 - `/home/jimby/CLAUDE.md` records the Codex support and the deployment status.
 - Limit files store retry times as epoch seconds. Known resets supply the retry time.
@@ -154,4 +154,12 @@ No real exhaustion request was made.
 - `bash scripts/test-delegate.sh`: passed. Includes fake Claude, Codex, GitHub, and scheduler tests.
 - `node scripts/test-bridge.mjs`: passed against the running bridge with the default arithmetic question.
 - Shell syntax, JavaScript syntax, and `git diff --check`: passed.
-- No live backlog task, GitHub mutation, service restart, or push was used for validation.
+- Build validation used no live backlog task or GitHub mutation.
+
+## Deployment
+
+- Fast-forward the live `hermes` checkout from `dual-agent`. Push both branches only to `jimby`.
+- Both user services require the installed Node and Codex directory on PATH.
+- The `dual-agent-path.conf` drop-ins add `~/.nvm/versions/node/v24.14.1/bin` and `~/.local/bin`.
+- Pause `jarvis-autostart.timer` during rollout. Reload systemd and restart `jarvis-hud.service`.
+- Run both required tests. Restore the timer after checks pass. Do not manually start backlog tasks.
