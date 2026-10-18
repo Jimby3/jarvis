@@ -4,7 +4,7 @@
 #   items list [project]                 open items, not ideas: ref, title, labels
 #   items show <ref>                     title, labels and body of one item
 #   items close <ref> [comment]          close an item
-#   items auto <ref>                     label it "auto": Jarvis may start a Claude task for it
+#   items auto <ref> [claude|codex]                     label it "auto": Jarvis may start an agent task for it
 # Each item has a "project/<name>" label. Old refs in other repos (jarvis#3) still work.
 set -euo pipefail
 OWNER=Jimby3
@@ -38,9 +38,20 @@ case "${1:-}" in
     echo "closed $r#$n"
     ;;
   auto)
+    case "${3:-}" in ''|claude|codex) ;; *) echo "invalid agent: $3" >&2; exit 1 ;; esac
     read -r r n <<<"$(split "$2")"
-    gh label create auto -R "$OWNER/$r" --color 0e8a16 --description "Jarvis may start a Claude task for it" --force > /dev/null
+    gh label create auto -R "$OWNER/$r" --color 0e8a16 --description "Jarvis may start an agent task for it" --force > /dev/null
     gh issue edit "$n" -R "$OWNER/$r" --add-label auto > /dev/null
+    if [ -n "${3:-}" ]; then
+      gh label create "agent/$3" -R "$OWNER/$r" --color 1d76db --force > /dev/null
+      other=claude; [ "$3" = claude ] && other=codex
+      # Remove an existing opposite label without assuming that the label exists.
+      labels=$(gh issue view "$n" -R "$OWNER/$r" --json labels --jq '.labels[].name')
+      if grep -qx "agent/$other" <<<"$labels"; then
+        gh issue edit "$n" -R "$OWNER/$r" --remove-label "agent/$other" > /dev/null
+      fi
+      gh issue edit "$n" -R "$OWNER/$r" --add-label "agent/$3" > /dev/null
+    fi
     echo "labelled $r#$n auto"
     ;;
   *)

@@ -1,8 +1,8 @@
 # Dual-agent survey
 
-Survey date: 2026-10-18. Step 0 only. No issue changed and no backlog task started.
+Survey date: 2026-10-18. The original survey follows. No issue changed and no backlog task started.
 
-## Decision changes: stop before building
+## Original decision-change suggestion
 
 I recommend changing the shared-context decision. Share portable skills selectively instead of linking every Claude skill into Codex.
 The installed skills include `synced`, while global instructions name Claude-specific tools, models, memory, and a `scout` subagent.
@@ -10,7 +10,8 @@ A symlink shares text, but does not provide those capabilities. Keep a short Cod
 Keep the CLAUDE.md fallback proposal, subject to verification against the installed CLI.
 Leave `.system` untouched. Check destination collisions and broken links before installing selected skills.
 
-This changes the plan table's **Shared context** row. Per step 0.5, stop here for Jimmy's decision.
+Jimmy retained the original symlink decision. He approved a separate build worktree.
+He chose the other project label when `claude-improvement` also exists.
 The other table decisions can remain. Suggestions below clarify their implementation.
 
 ## Plan gaps and implementation sequence
@@ -162,4 +163,4 @@ Use isolated task roots and fake process commands for tests. No service or timer
 4. What retry policy should apply when an authentic limit response omits its reset time?
 5. Should implementation use a separate worktree so the active timer cannot execute partial edits?
 
-Steps 1–7 remain unbuilt. The required delegate and bridge suites have not run for an implementation.
+The build status and remaining questions belong in `DUAL-AGENT.md`.

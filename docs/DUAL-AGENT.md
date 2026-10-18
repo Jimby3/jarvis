@@ -1,6 +1,6 @@
 # Dual-agent plan: Claude Code + Codex
 
-Status: plan, not built. Decided with Jimmy on 2026-10-18.
+Status: implemented on `dual-agent`. Not deployed. Decided with Jimmy on 2026-10-18.
 
 Repo: `/home/jimby/services/jarvis`. Relative paths in this file start there. The session itself
 runs in `/home/jimby`, so use `git -C /home/jimby/services/jarvis` or absolute paths.
@@ -15,7 +15,7 @@ each agent stops at its limit.
 
 | Area | Decision |
 |---|---|
-| Routing | Issue label `agent/codex` or `agent/claude` picks the agent. No label means Claude. |
+| Routing | When `project/claude-improvement` and another project label coexist, use the other project. Issue label `agent/codex` or `agent/claude` picks the agent. No label means Claude. |
 | Failover | Claude hits its limit mid-task: hand the same task to Codex right away. |
 | Both out | Task goes to state `limited` with the reset time. It restarts on the first agent that resets. One `#jarvis` alert when both are out. |
 | Concurrency | `autostart` runs at most one Claude task and one Codex task at the same time. |
@@ -116,5 +116,40 @@ Also run `node scripts/test-bridge.mjs`. Both must pass before the work is done.
 
 ## Limit signals (fill in)
 
-- Claude:
-- Codex:
+- Claude Code 2.1.302: subscription rejection uses `You've hit your limit` with a `resets` display.
+  The installed SDK also defines assistant error `rate_limit` and `rate_limit_event` with `resetsAt` epoch seconds.
+  The adapter requires a failed result. A nonzero exit alone never means subscription exhaustion.
+- Codex CLI 0.163.0: `turn.failed.error.message` starts with `You’ve hit your usage limit.`.
+  The reset suffix is `try again at <local time>` or a dated local timestamp.
+  The CLI can instead emit `try again later`, without a reset timestamp.
+  The adapter accepts straight and curly apostrophes. It preserves ordinary authentication failures.
+
+Evidence: installed Claude executable and SDK declarations, `codex exec --help`, and `codex exec resume --help`.
+Codex sources: [versioned error definitions](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/protocol/src/error.rs).
+JSON events: [official non-interactive documentation](https://learn.chatgpt.com/docs/non-interactive-mode).
+Fallback setting: [official configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
+No real exhaustion request was made.
+
+## Build notes
+
+- Jimmy retained the original shared-context symlinks after the survey.
+- Jimmy approved `/home/jimby/services/jarvis-dual-agent` as the build worktree.
+- The live checkout stays on `hermes`. No service restart or push occurred.
+- Shared context changes live outside git, in `~/.codex`.
+- `/home/jimby/CLAUDE.md` records the Codex support and the deployment status.
+- Limit files store reset times as epoch seconds. `unknown` blocks automatic retry until inspection.
+- Manual tasks record their starting commit for review. Older tasks need a `base` file if no metadata supplies it.
+- Each round uses a distinct transient unit. This avoids collisions while the previous unit finishes its notifications.
+- Tests use fake agents and GitHub commands. They never execute real backlog tasks.
+
+## Open questions
+
+- Should a missing reset time permit a timed retry? Current behavior retains `limited` until manual inspection.
+- Which existing issues need acceptance checks before Jimmy updates their status? See the survey.
+
+## Validation
+
+- `bash scripts/test-delegate.sh`: passed. Includes fake Claude, Codex, GitHub, and scheduler tests.
+- `node scripts/test-bridge.mjs`: passed against the running bridge with the default arithmetic question.
+- Shell syntax, JavaScript syntax, and `git diff --check`: passed.
+- No live backlog task, GitHub mutation, service restart, or push was used for validation.

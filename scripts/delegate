@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Hand a task to Claude Code. Keep its result, and its question for Jimmy.
-#   delegate start <dir> <task> [item]   start a task (or queue it if its folder is busy), print its id
+# Hand a task to Claude Code or Codex. Keep its result, and its question for Jimmy.
+#   delegate start <dir> <task> [item] [--agent claude|codex]   start a task (or queue it if its folder is busy), print its id
 #   delegate list                  one line per task: id, state, task (and the current step)
 #   delegate show <id>             the task, its state, its question, its result
 #   delegate answer <id> <text>    resume the task with Jimmy's answer
 #   delegate stop <id>             stop a running or queued task
+#   delegate review <id>           ask the other agent to review, post findings, then fix
 #   delegate migrate               rename a task with an item file to its issue id, keep the old name as a link
 # A task id is <slug>-<n>, such as hud-113: the slug names the project, n is its backlog issue number.
 # With no item (backlog#113), start opens an issue for the task. A second task for one issue is hud-113-2.
@@ -15,12 +16,14 @@ set -euo pipefail
 # Both can be overridden for scripts/test-delegate.sh.
 ROOT="${DELEGATE_ROOT:-$HOME/.hermes/jarvis/tasks}"
 CLAUDE="${DELEGATE_CLAUDE:-$HOME/.local/bin/claude}"
+CODEX="${DELEGATE_CODEX:-$(command -v codex)}"
+WORKER="$(dirname "$(realpath "$0")")/delegate-worker.py"
 NOTIFY="${DELEGATE_NOTIFY:-$(dirname "$(realpath "$0")")/notify}"
 ITEMS="${DELEGATE_ITEMS:-$(dirname "$(realpath "$0")")/items}"
 SELF=$(realpath "$0")
 
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$1" "$2" 2>/dev/null || true; }
-unit() { echo "jarvis-task-$(basename "$1")"; }
+unit() { cat "$1/unit" 2>/dev/null || echo "jarvis-task-$(basename "$1")"; }
 
 # Task folders, oldest first. An old id is a link to its renamed folder: skip it.
 tasks() {
@@ -74,7 +77,13 @@ newid() {
 }
 
 # A done file means the run is over, even while its unit still runs "notify" and "next".
+agent() { cat "$1/agent" 2>/dev/null || echo claude; }
+other() { [ "$1" = claude ] && echo codex || echo claude; }
+limited() { [ -s "$ROOT/limit-$1" ] && python3 "$WORKER" current "$ROOT/limit-$1"; }
+
 state() {
+  if [ -e "$1/review-pending" ]; then echo queued; return; fi
+  if [ -e "$1/limited" ]; then echo limited; return; fi
   if [ ! -e "$1/done" ]; then
     if systemctl --user is-active --quiet "$(unit "$1")"; then echo running
     elif [ -e "$1/queued" ]; then echo queued
@@ -87,6 +96,7 @@ state() {
 
 # The last tool call in the task's transcript, and how many there were.
 step() {
+  [ "$(agent "$1")" = codex ] && return 0
   local f
   f=$(find "$HOME/.claude/projects" -maxdepth 2 -name "$(cat "$1/session" 2>/dev/null || echo none).jsonl" 2>/dev/null | head -1)
   [ -n "$f" ] || return 0
@@ -120,51 +130,96 @@ busy() {
 
 # run <id> <prompt>: start the task now, or queue it behind the folder's current task.
 run() {
-  local d="$ROOT/$1"
-  rm -f "$d/done" "$d/question.md" "$d/stopped"
+  local d="$ROOT/$1" a
+  exec 9>"$ROOT/.schedule.lock"
+  flock 9
+  if [ ! -e "$d/done" ] && systemctl --user is-active --quiet "$(unit "$d")"; then
+    echo "refused: task $1 is running" >&2
+    flock -u 9
+    return 1
+  fi
+  rm -f "$d/done" "$d/question.md" "$d/stopped" "$d/limited" "$d/review-pending"
   printf '%s' "$2" > "$d/prompt"
-  if busy "$1" "$(cat "$d/dir")" "running queued"; then touch "$d/queued"; echo "queued $1: another task runs in $(cat "$d/dir")"; return; fi
-  launch "$1"
-  echo "started $1"
+  a=$(agent "$d")
+  if limited "$a"; then
+    a=$(other "$a")
+    if limited "$a"; then
+      touch "$d/limited" "$d/done"
+      if [ ! -e "$ROOT/both-alerted" ]; then
+        "$NOTIFY" "Both agents limited. Claude reset: $(cat "$ROOT/limit-claude"). Codex reset: $(cat "$ROOT/limit-codex")." || true
+        touch "$ROOT/both-alerted"
+      fi
+      flock -u 9
+      echo "limited $1"
+      return
+    fi
+    echo "$a" > "$d/agent"
+  fi
+  if busy "$1" "$(cat "$d/dir")" "running queued" || agentbusy "$a" "$d"; then
+    touch "$d/queued"
+    echo "queued $1: folder or $a is busy"
+  else
+    launch "$1"
+    echo "started $1"
+  fi
+  flock -u 9
+}
+
+agentbusy() {
+  local t
+  for t in $(tasks); do
+    [ "$t" != "${2:-}" ] && [ ! -e "$t/done" ] && [ "$(agent "$t")" = "$1" ] && [ "$(state "$t")" = running ] && return 0
+  done
+  return 1
 }
 
 launch() {
-  local d="$ROOT/$1" flag=--session-id
-  rm -f "$d/queued"
-  # A later round resumes the same session and keeps the earlier round's result.
-  [ -e "$d/started" ] && flag=--resume
-  if [ -s "$d/result.json" ]; then mv "$d/result.json" "$d/result-$(date +%s).json"; fi
+  local d="$ROOT/$1"
+  rm -f "$d/queued" "$d/limited" "$d/done"
+  if [ -s "$d/result.json" ]; then mv "$d/result.json" "$d/result-$(date +%s%N).json"; fi
   touch "$d/started"
-  # No ${...} in the command: systemd expands it before bash runs.
-  # Jimmy chose auto mode on 2026-10-13: the task runs commands, and the classifier refuses the dangerous ones.
-  systemd-run --user --quiet --collect --unit "$(unit "$d")" --setenv=DELEGATE_ROOT="$ROOT" --setenv=DELEGATE_CLAUDE="$CLAUDE" --setenv=DELEGATE_NOTIFY="$NOTIFY" \
-    --working-directory "$(cat "$d/dir")" \
-    bash -c '"$0" -p "$(cat "$1/prompt")" --permission-mode auto --add-dir "$1" --output-format json "$2" "$(cat "$1/session")" > "$1/result.json" 2> "$1/error.log"; touch "$1/done"; "$3" notify "$(basename "$1")"; "$3" next "$(cat "$1/dir")"' \
-    "$CLAUDE" "$d" "$flag" "$SELF"
+  echo "jarvis-task-$1-$(date +%s%N)" > "$d/unit"
+  systemd-run --user --quiet --collect --unit "$(unit "$d")" \
+    --setenv=DELEGATE_ROOT="$ROOT" --setenv=DELEGATE_CLAUDE="$CLAUDE" --setenv=DELEGATE_CODEX="$CODEX" \
+    --setenv=DELEGATE_NOTIFY="$NOTIFY" --setenv=DELEGATE_ITEMS="$ITEMS" --setenv=PATH="$PATH" \
+    --working-directory "$(cat "$d/dir")" python3 "$WORKER" run "$d" "$SELF"
 }
 
 case "${1:-}" in
   start)
+    brief="$3"
     dir=$(realpath -e "$2")
     # Other accounts on this server are off limits.
     case "$dir/" in "$HOME"/*) ;; *) echo "refused: $dir is outside $HOME" >&2; exit 1 ;; esac
     mkdir -p "$ROOT"
     s=$(slug "$dir")
-    item=${4:-}
+    shift 3
+    item=""; a=claude
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --agent) [ "$#" -ge 2 ] || exit 1; a="$2"; shift 2 ;;
+        --*) echo "unknown option: $1" >&2; exit 1 ;;
+        *) [ -z "$item" ] || exit 1; item="$1"; shift ;;
+      esac
+    done
+    case "$a" in claude|codex) ;; *) echo "invalid agent: $a" >&2; exit 1 ;; esac
     # No item: open one, so the id holds a real issue number.
-    [ -n "$item" ] || item=$("$ITEMS" add "$(project "$s")" "$(head -1 <<<"$3" | sed 's/^Goal: //' | cut -c1-80)" "$3")
+    [ -n "$item" ] || item=$("$ITEMS" add "$(project "$s")" "$(head -1 <<<"$brief" | sed 's/^Goal: //' | cut -c1-80)" "$brief")
     [[ $item =~ ^[A-Za-z0-9._-]+#[0-9]+$ ]] || { echo "refused: item $item is not like backlog#113" >&2; exit 1; }
     id=$(newid "$s" "${item##*#}")
     echo "$item" > "$ROOT/$id/item"
     echo "$dir" > "$ROOT/$id/dir"
-    echo "$3" > "$ROOT/$id/task"
+    git -C "$dir" rev-parse HEAD > "$ROOT/$id/base" 2>/dev/null || true
+    echo "$brief" > "$ROOT/$id/task"
+    echo "$a" > "$ROOT/$id/agent"
+    echo "$a" > "$ROOT/$id/original-agent"
     uuidgen > "$ROOT/$id/session"
     # The last 3 tasks in this folder, so a follow-up knows what was done.
     earlier=$(for d in $(tasks); do
       [ "$d" != "$ROOT/$id" ] && [ "$(cat "$d/dir" 2>/dev/null)" = "$dir" ] || continue
       echo "- $(basename "$d") ($(state "$d")): $(head -c 200 "$d/task" | tr '\n' ' ') -> $(field "$d/result.json" result | head -c 300 | tr '\n' ' ')"
     done | tail -3)
-    run "$id" "$3
+    run "$id" "$brief
 ${earlier:+
 Earlier tasks in this folder:
 $earlier
@@ -177,7 +232,7 @@ Jimmy is not here. If you need a decision from him, do not guess: write the ques
       s=$(state "$d")
       extra=""
       [ "$s" = running ] && extra="  [$(step "$d")]"
-      echo "$(basename "$d")  $s  $(head -c 80 "$d/task" | tr '\n' ' ')$extra"
+      echo "$(basename "$d")  $s  [$(agent "$d")] $(head -c 80 "$d/task" | tr '\n' ' ')$extra"
     done
     ;;
   show)
@@ -186,10 +241,15 @@ Jimmy is not here. If you need a decision from him, do not guess: write the ques
     echo "Task: $(cat "$d/task")"
     echo "Folder: $(cat "$d/dir")"
     echo "State: $s"
+    echo "Agent: $(agent "$d")"
+    if [ "$s" = limited ]; then
+      echo "Claude reset: $(cat "$ROOT/limit-claude" 2>/dev/null || echo unknown)"
+      echo "Codex reset: $(cat "$ROOT/limit-codex" 2>/dev/null || echo unknown)"
+    fi
     if [ "$s" = running ]; then echo "Now: $(step "$d")"; fi
     # "if", not "&&": a false test on the last line would fail the whole command.
     if [ -s "$d/question.md" ]; then echo "Question:"; cat "$d/question.md"; fi
-    if [ -e "$d/done" ]; then echo "Result:"; field "$d/result.json" result; cat "$d/error.log"; fi
+    if [ -e "$d/done" ]; then echo "Result:"; field "$d/result.json" result; if [ -f "$d/error.log" ]; then cat "$d/error.log"; fi; fi
     # Every round's cost, from each result file.
     python3 -c 'import json,sys
 c = 0
@@ -209,29 +269,101 @@ ${text:0:1500}" || true
     ;;
   answer)
     d=$(resolve "$2")
-    case "$(state "$d")" in running|queued) echo "refused: task $2 is $(state "$d")" >&2; exit 1 ;; esac
+    case "$(state "$d")" in running|queued|limited) echo "refused: task $2 is $(state "$d")" >&2; exit 1 ;; esac
     # Tasks from before 2026-10-14 have no session file: take it from the result.
+    [ -e "$d/session-claude" ] || { [ "$(agent "$d")" != claude ] || touch "$d/legacy-session"; }
     if [ ! -s "$d/session" ]; then field "$d/result.json" session_id > "$d/session"; touch "$d/started"; fi
     [ -s "$d/session" ] && [ -e "$d/started" ] || { echo "refused: task $2 has no session to resume" >&2; exit 1; }
     run "$(basename "$d")" "Jimmy answers: $3"
     ;;
   stop)
     d=$(resolve "$2")
-    case "$(state "$d")" in running|queued) ;; *) echo "refused: task $2 is $(state "$d")" >&2; exit 1 ;; esac
+    case "$(state "$d")" in running|queued|limited) ;; *) echo "refused: task $2 is $(state "$d")" >&2; exit 1 ;; esac
     touch "$d/stopped" "$d/done"
-    rm -f "$d/queued"
+    reviewing=$(cat "$d/review-pending" 2>/dev/null || true)
+    rm -f "$d/queued" "$d/limited" "$d/review-pending"
+    if [ -n "$reviewing" ]; then "$SELF" stop "$reviewing" >/dev/null; fi
     systemctl --user stop "$(unit "$d")" 2>/dev/null || true
     echo "stopped $(basename "$d")"
     "$SELF" next "$(cat "$d/dir")"
     ;;
+  finish)
+    d=$(resolve "$2")
+    [ -e "$d/stopped" ] && exit 0
+    a=$(agent "$d")
+    if [ "$(field "$d/result.json" limited)" = True ]; then
+      field "$d/result.json" limit_reset > "$ROOT/limit-$a"
+      [ -s "$ROOT/limit-$a" ] || echo unknown > "$ROOT/limit-$a"
+      cp "$d/prompt" "$d/prompt-$(date +%s%N)"
+      last=$(field "$d/result.json" result)
+      echo "$(other "$a")" > "$d/agent"
+      dir=$(cat "$d/dir")
+      run "$(basename "$d")" "$(cat "$d/prompt")
+
+Previous $a result:
+$last
+
+Working tree:
+$(git -C "$dir" status --short 2>/dev/null || true)
+$(git -C "$dir" diff HEAD 2>/dev/null || true)"
+    elif [ -s "$d/review-of" ]; then
+      parent=$(resolve "$(cat "$d/review-of")")
+      [ -e "$parent/stopped" ] && { "$SELF" next; exit 0; }
+      if [ "$(state "$d")" = done ]; then
+        findings=$(field "$d/result.json" result)
+        item=$(cat "$parent/item")
+        if python3 "$WORKER" post "$parent" "$findings"; then
+          cat "$parent/original-agent" > "$parent/agent"
+          run "$(basename "$parent")" "Fix these review findings on this branch:
+$findings"
+        else
+          rm -f "$parent/review-pending"
+          echo "Review finished, but posting failed. Findings: $findings" > "$parent/question.md"
+        fi
+      else
+        rm -f "$parent/review-pending"
+        echo "Review task $(basename "$d") failed. Inspect its result before continuing." > "$parent/question.md"
+      fi
+    else
+      "$SELF" notify "$(basename "$d")"
+    fi
+    "$SELF" next
+    ;;
+  review)
+    d=$(resolve "$2")
+    case "$(state "$d")" in running|queued|limited) echo "refused: task $2 is $(state "$d")" >&2; exit 1 ;; esac
+    [ -s "$d/original-agent" ] || agent "$d" > "$d/original-agent"
+    dir=$(cat "$d/dir")
+    busy "$(basename "$d")" "$dir" "running queued" && { echo "refused: folder is busy" >&2; exit 1; }
+    base=$(python3 "$WORKER" base "$d")
+    git -C "$dir" rev-parse --verify "$base^{commit}" >/dev/null
+    id=$(newid "$(slug "$dir")" "$(sed 's/.*#//' "$d/item")")
+    for f in dir item; do cp "$d/$f" "$ROOT/$id/$f"; done
+    echo "$id" > "$d/review-pending"
+    echo "$(basename "$d")" > "$ROOT/$id/review-of"
+    echo "$(other "$(cat "$d/original-agent" 2>/dev/null || agent "$d")")" > "$ROOT/$id/agent"
+    echo "Review task $(basename "$d")" > "$ROOT/$id/task"
+    uuidgen > "$ROOT/$id/session"
+    run "$id" "Review git diff $base..HEAD in $dir. Report findings with file and line references. Change no code. Do not commit or push."
+    ;;
   next)
-    # Start the oldest queued task in this folder, if the folder is free.
-    "$SELF" migrate > /dev/null || true
+    # Recheck every waiting task: another folder or agent may now be free.
+    exec 9>"$ROOT/.schedule.lock"
+    flock 9
     for d in $(tasks); do
-      [ -e "$d/queued" ] && [ "$(cat "$d/dir")" = "$2" ] || continue
-      busy "$(basename "$d")" "$2" running || { launch "$(basename "$d")"; echo "started $(basename "$d")"; }
-      break
+      [ -e "$d/queued" ] || [ -e "$d/limited" ] || continue
+      a=$(agent "$d")
+      if limited "$a"; then
+        a=$(other "$a")
+        limited "$a" && continue
+      fi
+      busy "$(basename "$d")" "$(cat "$d/dir")" running && continue
+      agentbusy "$a" "$d" && continue
+      echo "$a" > "$d/agent"
+      launch "$(basename "$d")"
+      echo "started $(basename "$d")"
     done
+    if ! limited claude || ! limited codex; then rm -f "$ROOT/both-alerted"; fi
     ;;
   migrate)
     # A task whose item file names another number gets <slug>-<n>.
@@ -241,7 +373,7 @@ ${text:0:1500}" || true
       [ -s "$d/item" ] || continue
       n=$(sed 's/.*#//' "$d/item")
       [[ $old =~ ^[a-z]+-$n(-[0-9]+)?$ ]] && continue
-      case "$(state "$d")" in running|queued) echo "kept $old: $(state "$d")"; continue ;; esac
+      case "$(state "$d")" in running|queued|limited) echo "kept $old: $(state "$d")"; continue ;; esac
       id=$(newid "$(slug "$(cat "$d/dir")")" "$n")
       rmdir "$ROOT/$id"
       mv "$d" "$ROOT/$id"
